@@ -74,3 +74,28 @@ test('schema: validation catches missing pieces', () => {
   assert.ok(validateFix({ ...fixes[1], impact: 7 }).some(e => /impact/.test(e)));
   assert.ok(validateFix({ ...fixes[1], key: 'SEO:Bad Key' }).some(e => /key/.test(e)));
 });
+
+test('plan: a row is read by its own key even when the text before it quotes another key', () => {
+  // Rendered before titles/whys with backticks were rejected, or hand-edited afterwards.
+  const quoting = md.replace('Fix seo:titles — _evidence for seo:titles_', 'Add titles (fixes what `seo:image-alt` missed) — _evidence for seo:titles_');
+  const ticks = readTicks(quoting);
+  assert.equal(ticks['seo:titles'], true);
+  assert.deepEqual(Object.keys(ticks), Object.keys(readTicks(md)));
+  const unticked = quoting.replace(/- \[x\] (\d+\. \*\*SEO\*\* Add titles)/, '- [ ] $1');
+  assert.deepEqual(unselected(unticked, fixes).map(f => f.key), ['seo:titles']);
+  assert.ok(!selected(unticked, fixes).some(f => f.key === 'seo:titles'));
+  const lowRisk = applyShortcut(quoting.replace('_evidence for seo:titles_', '_evidence (· risk high ·) for seo:titles_'), parseShortcut('low-risk only'));
+  assert.ok(selected(lowRisk, fixes).some(f => f.key === 'seo:titles'), 'risk comes from the row metadata, not the text');
+});
+
+test('plan: a Fix whose row is missing from the Plan is unselected (filed), never silently lost', () => {
+  const deleted = md.split('\n').filter(l => !l.includes('`geo:ssr-home`')).join('\n');
+  assert.ok(!selected(deleted, fixes).some(f => f.key === 'geo:ssr-home'));
+  assert.deepEqual(unselected(deleted, fixes).map(f => f.key), ['geo:ssr-home']);
+});
+
+test('schema: backticks in title or why are rejected', () => {
+  assert.ok(validateFix({ ...fixes[2], title: 'Add titles (fixes what `seo:og` missed)' }).some(e => /backticks/.test(e)));
+  assert.ok(validateFix({ ...fixes[2], why: '`<title>` missing on 6 routes' }).some(e => /backticks/.test(e)));
+  assert.throws(() => renderPlan({ url: 'u', date: 'd', fixes: [{ ...fixes[2], title: 'Fix `x' }] }), /backticks/);
+});

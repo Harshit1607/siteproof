@@ -2,7 +2,11 @@
 import { fmt } from './decide.mjs';
 
 // Reasons a Fix left the run. `covered` never becomes an issue: another Fix in the same PR already did it.
-export const REASONS = ['deferred', 'failed-proof', 'broke-build', 'changes-ui', 'content', 'covered'];
+export const REASONS = ['deferred', 'failed-proof', 'broke-build', 'changes-ui', 'cannot-apply', 'content', 'covered'];
+// Reasons that get filed in the deferred-fixes issue (content suggestions are filed as well, by flag).
+export const FILED_REASONS = ['deferred', 'failed-proof', 'broke-build', 'changes-ui', 'cannot-apply'];
+// Reasons `proof.mjs undo --reason` accepts: content suggestions are never applied, so never undone.
+export const UNDO_REASONS = [...FILED_REASONS, 'covered'];
 const COMMENT_RE = /<!--\s*siteproof:((?:seo|geo|speed):[a-z0-9][a-z0-9.-]*)\s*-->/g;
 
 export const keyComment = (key) => `<!-- siteproof:${key} -->`;
@@ -40,6 +44,7 @@ const REASON_TEXT = {
   'failed-proof': 'Applied, but its Proof failed, so it was undone.',
   'broke-build': 'Applied, but it broke the build and one repair attempt did not fix it, so it was undone.',
   'changes-ui': 'Applied, but the screenshot comparison showed a visible UI change, so it was undone.',
+  'cannot-apply': 'Picked in the Plan, but the fixer could not apply it as described, so nothing was changed.',
   'content': 'Content change: siteproof only suggests these and never applies them, to protect the brand voice.',
   'covered': 'Another Fix in the same run already made this change, so there was nothing left to do.',
 };
@@ -143,7 +148,7 @@ export function coveredByOthers(fixes, runFixes, finalChecks = {}) {
   const out = {};
   for (const f of fixes) {
     const status = runFixes[f.key]?.status;
-    if (!['deferred', 'failed-proof'].includes(status) || f.content) continue;
+    if (!['deferred', 'failed-proof', 'cannot-apply'].includes(status) || f.content) continue;
     if (!f.checkIds?.length) continue;
     if (f.checkIds.every(id => finalChecks[id]?.pass)) out[f.key] = 'covered';
   }

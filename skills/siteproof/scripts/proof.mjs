@@ -17,6 +17,7 @@ import { speedVerdict, checkFlipVerdict, uiVerdict, bisect } from './lib/decide.
 import { routeOfFile, uiPages } from './lib/routes.mjs';
 import { wd, readJson, writeJson, config, sh, git, withPreview, fixCommits, dropCommit, atRef, TRAILER } from './lib/project.mjs';
 import { diffViolations } from './lib/rules.mjs';
+import { UNDO_REASONS } from './lib/issues.mjs';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { reason: { type: 'string' }, log: { type: 'string' }, detail: { type: 'string' } } });
 const [cmd, key] = positionals;
@@ -89,7 +90,9 @@ if (cmd === 'baseline') {
   }
   console.log(JSON.stringify({ ok: true, steps: ['rules', ...steps.map(s => s[0])] }));
 } else if (cmd === 'undo') {
-  if (!values.reason) throw new Error('--reason required');
+  // A typo here would leave the Fix out of both the deferred issue and the PR's Dropped list.
+  if (!byKey.has(key)) throw new Error(`unknown Fix ${key}`);
+  if (!UNDO_REASONS.includes(values.reason)) throw new Error(`--reason must be one of: ${UNDO_REASONS.join(', ')} (got ${values.reason ?? 'nothing'})`);
   const logText = values.log && existsSync(values.log) ? readFileSync(values.log, 'utf8').slice(-6000) : undefined;
   undo(key, { status: values.reason, detail: values.detail, log: logText, area: byKey.get(key)?.area });
 } else if (cmd === 'speed') {

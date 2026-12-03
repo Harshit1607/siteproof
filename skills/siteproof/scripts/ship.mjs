@@ -11,7 +11,7 @@ import { relative, basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { wd, readJson, writeJson, git, currentBranch, auditChecks } from './lib/project.mjs';
 import { gh, ghBlocker, listSiteproofIssues, ensureLabels } from './lib/gh.mjs';
-import { openIssueKeys, staleIssues, issueFor, combinedIssueFor, keyOf, keysOf, coveredByOthers } from './lib/issues.mjs';
+import { openIssueKeys, staleIssues, issueFor, combinedIssueFor, keyOf, keysOf, coveredByOthers, FILED_REASONS } from './lib/issues.mjs';
 import { renderPrBody, prTitle } from './lib/prbody.mjs';
 import { unselected } from './lib/plan.mjs';
 
@@ -77,7 +77,7 @@ if (cmd === 'keys') {
   }
   writeJson(wd('run.json'), run);
   // `covered` is deliberately absent: another Fix already made that change, so there is nothing to track.
-  const deferred = fixes.filter(f => f.content || ['deferred', 'failed-proof', 'broke-build', 'changes-ui'].includes(run.fixes[f.key]?.status));
+  const deferred = fixes.filter(f => f.content || FILED_REASONS.includes(run.fixes[f.key]?.status));
   const existing = blocker ? {} : openIssueKeys(listSiteproofIssues('open'));
   const filed = {};
   mkdirSync(wd('issues'), { recursive: true });
@@ -89,7 +89,7 @@ if (cmd === 'keys') {
     process.exit(0);
   }
 
-  if (!blocker) ensureLabels(['siteproof', 'seo', 'geo', 'speed', 'deferred', 'failed-proof', 'broke-build', 'changes-ui', 'content']);
+  if (!blocker) ensureLabels(['siteproof', 'seo', 'geo', 'speed', ...FILED_REASONS, 'content']);
   const items = [];
   for (const f of deferred) {
     const o = run.fixes[f.key] ?? {};

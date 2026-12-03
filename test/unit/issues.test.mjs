@@ -86,3 +86,12 @@ test('a dropped Fix whose checks all pass at the end is covered, not filed', () 
   assert.deepEqual(coveredByOthers(fixes, runFixes, final), { 'seo:img-alt': 'covered' });
   assert.deepEqual(coveredByOthers(fixes, runFixes, {}), {}, 'no final checks yet → nothing reclassified');
 });
+
+test('a Fix the fixer could not apply is filed as such, not as unticked by choice', () => {
+  const i = combinedIssueFor([{ fix, outcome: { reason: 'cannot-apply', detail: 'the hero is set in a CMS' } }], { date: '2026-09-22' });
+  assert.match(i.body, /could not apply it as described/);
+  assert.doesNotMatch(i.body, /by choice/);
+  assert.ok(i.labels.includes('cannot-apply'));
+  const seo = { key: 'seo:img-alt', area: 'SEO', checkIds: ['seo.img-alt'] };
+  assert.deepEqual(coveredByOthers([seo], { 'seo:img-alt': { status: 'cannot-apply' } }, { 'seo.img-alt': { pass: true } }), { 'seo:img-alt': 'covered' });
+});
