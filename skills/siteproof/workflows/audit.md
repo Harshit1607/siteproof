@@ -6,7 +6,7 @@ Before this: SKILL.md §1–2 (find `SKILL_DIR`, run setup). Below, `S` means `<
 
 ## Rules
 
-- **Read-only for the project.** You and every role in this workflow never edit project files, never commit, never deploy. The only files written are inside `./siteproof/` (git-ignored through `.git/info/exclude`, so the tree stays clean).
+- **Read-only for the project.** You and every role in this workflow never edit project files, never commit, never deploy. The only files written are inside `./siteproof/` (git-ignored by its own `.gitignore`, so the tree stays clean).
 - If the user gave no URL, ask for the prod URL and stop.
 
 ## Steps

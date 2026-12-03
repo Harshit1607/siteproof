@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Plan file CLI. Run from the target project's root.
-//   node plan.mjs init                         create ./siteproof (git-ignored via .git/info/exclude)
+//   node plan.mjs init                         create ./siteproof (git-ignored by its own .gitignore)
 //   node plan.mjs validate                     check siteproof/fixes.json against the Fix schema
 //   node plan.mjs render --url <prod url>      siteproof/fixes.json (+ audit/prod-scores.json, audit/checks-*.json) → siteproof/plan.md
 //   node plan.mjs shortcut "<phrase>"          "Speed only" | "top 10" | "low-risk only" | "all" | "none" → edits plan.md

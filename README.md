@@ -81,7 +81,7 @@ Defaults: `preview` script if present (else `start`), port 8787 when it runs Ope
 
 ## Safety
 
-- The audit never edits the project; `siteproof/` is ignored through `.git/info/exclude`, so the tree stays clean.
+- The audit never edits the project; `siteproof/` ignores itself (it holds a `.gitignore` of `*`), so the tree stays clean, in a linked worktree or a monorepo subfolder too.
 - The fix refuses to start on a dirty tree and never stashes; old siteproof branches/PRs are warned about, never deleted.
 - Only the fixer role edits project files. siteproof's own scripts never deploy and never force-push; `ship.mjs pr` pushes its branch once, normally.
 - **In every agent:** `proof.mjs build` checks each Fix commit before building it. A commit that touches `.env*` or lint/TypeScript config, or adds `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error`/`eslint-disable`/`ignoreBuildErrors`/`ignoreDuringBuilds`, fails the build step and gets one repair before it's undone.
