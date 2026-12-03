@@ -3,30 +3,211 @@
 //     extensions/siteproof.ts for pi / omp), where the harness has hooks;
 //   - the pipeline itself: `proof.mjs build` rejects a Fix commit that breaks them, so they hold in every
 //     harness, hooks or not.
-// Always: no .env* edits, no deploys, no force pushes. During a fix run: no lint/TypeScript config changes
-// and no new error-suppression comments, so a Fix can't pass the build by hiding errors.
+// Always: no .env* edits, no deploys, no force pushes. During a fix run: no lint/TypeScript config changes,
+// no loosened build/lint/typecheck scripts and no new error-suppression comments, so a Fix can't pass the
+// build by hiding errors.
 
 export const ENV_FILE = /(^|[\\/])\.env(\.[^\\/]*)?$/i;
-export const LINT_TS_CONFIG = /(^|[\\/])(tsconfig[^\\/]*\.json|\.eslintrc(\.[a-z]+)?|eslint\.config\.[cm]?[jt]s|biome\.jsonc?|\.oxlintrc\.json)$/i;
-export const SUPPRESS = /@ts-(ignore|nocheck|expect-error)|eslint-disable|ignoreBuildErrors|ignoreDuringBuilds/;
+export const LINT_TS_CONFIG = /(^|[\\/])(tsconfig[^\\/]*\.json|jsconfig[^\\/]*\.json|\.eslintrc(\.[a-z]+)?|\.eslintignore|eslint\.config\.[cm]?[jt]s|biome\.jsonc?|\.oxlintrc(\.jsonc?)?|oxlint\.jsonc?)$/i;
+export const SUPPRESS = /@ts-(ignore|nocheck|expect-error)|eslint-disable|biome-ignore|oxlint-disable|deno-lint-ignore|tslint:disable|\bnoqa\b|ignoreBuildErrors|ignoreDuringBuilds/;
+export const PACKAGE_JSON = /(^|[\\/])package\.json$/i;
 
-const DEPLOY = /\bwrangler(\.cmd)?\s+(deploy|publish)\b|\bopennextjs-cloudflare\s+deploy\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?deploy\b/;
-const FORCE = /(\s--force(-with-lease|-if-includes)?\b|\s-[a-zA-Z]*f\b|\s\+\S+)/;
-const ENV_WRITE = /(>|\btee\b|\bcp\b|\bmv\b|\bsed\s+-i)[^|;&]*\.env(\.[\w.-]+)?(\s|$|["'])/;
+const ENV_WRITE = /(>|\btee\b|\bcp\b|\bmv\b|\bsed\s+-i|\b(?:Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Rename-Item)\b|\b(?:write|append|copy)File(?:Sync)?\s*\(|\brename(?:Sync)?\s*\()[^|;&]*\.env(\.[\w.-]+)?(\s|$|["'),])/i;
 
 export const REASONS = {
-  deploy: 'siteproof blocks deploys (wrangler deploy / deploy scripts). Deploying is your call, not an agent\'s.',
+  deploy: 'siteproof blocks deploys (wrangler, Vercel, Netlify, Firebase, Fly, gcloud deploys and deploy scripts). Deploying is your call, not an agent\'s.',
   force: 'siteproof blocks force pushes: history is never rewritten on the remote.',
   env: 'siteproof blocks edits to .env files (secrets).',
   config: 'siteproof never changes lint/TypeScript config during a fix run. Fix the code instead; if it can\'t be fixed, the Fix is undone as broke-build.',
   suppress: (token) => `siteproof never hides errors (${token}) during a fix run. Fix the cause, or let the Fix be undone as broke-build.`,
+  scripts: (what) => `siteproof never loosens the build, lint or typecheck scripts during a fix run (${what}). Fix the code instead, or let the Fix be undone as broke-build.`,
 };
+
+// --- shell commands ---
+
+/** Simple commands of a command line: split outside quotes at ; & && || | newlines, and the edges of
+ * subshells and command substitutions ( ) ` so `(git push -f)` and `$(…)` are read too. */
+export function splitCommands(line) {
+  const out = [];
+  let cur = '', q = null;
+  const s = String(line ?? '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { cur += c; if (c === q) q = null; else if (c === '\\' && q === '"' && i + 1 < s.length) cur += s[++i]; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === '\\' && i + 1 < s.length) { cur += c + s[++i]; continue; }
+    if (';&|\n\r()`'.includes(c)) { if (cur.trim()) out.push(cur.trim()); cur = ''; continue; }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** Words of a simple command, quotes removed. */
+export function words(command) {
+  const out = [];
+  let cur = '', q = null, has = false;
+  const s = String(command ?? '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && /["\\$`]/.test(s[i + 1] ?? '')) cur += s[++i]; else cur += c; continue; }
+    if (c === '"' || c === "'") { q = c; has = true; continue; }
+    if (c === '\\' && i + 1 < s.length) { cur += s[++i]; has = true; continue; }
+    if (/\s/.test(c)) { if (cur || has) out.push(cur); cur = ''; has = false; continue; }
+    cur += c; has = true;
+  }
+  if (cur || has) out.push(cur);
+  return out;
+}
+
+// A program word as a tool name: no directory, Windows extension or npx `@version`; npm package names
+// of the CLIs mapped to their commands.
+const PACKAGE_BIN = { 'netlify-cli': 'netlify', 'firebase-tools': 'firebase', '@opennextjs/cloudflare': 'opennextjs-cloudflare' };
+const tool = (w) => {
+  const pkg = w.toLowerCase().replace(/(.)@[^/]*$/, '$1');
+  return PACKAGE_BIN[pkg] ?? pkg.replace(/^.*[\\/]/, '').replace(/\.(cmd|exe|ps1|bat)$/i, '');
+};
+
+// The first `n` positional words after index i, skipping options (and the values of `withValue` options).
+function positionals(ws, i, n, withValue = []) {
+  const out = [];
+  for (let j = i + 1; j < ws.length && out.length < n; j++) {
+    const w = ws[j];
+    if (w === '--') continue;
+    if (w.startsWith('-')) { if (withValue.includes(w)) j++; continue; }
+    out.push(w);
+  }
+  return out;
+}
+
+// git's own options that take a separate value, before the subcommand (`git -C dir -c k=v push`).
+const GIT_OPTS_WITH_VALUE = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path', '--list-cmds', '--attr-source'];
+
+function forcePush(ws, i) {
+  const sub = positionals(ws, i, 1, GIT_OPTS_WITH_VALUE)[0];
+  if (sub !== 'push') return false;
+  const args = ws.slice(ws.indexOf('push', i + 1) + 1);
+  return args.some(a => /^--(force|force-with-lease|force-if-includes|mirror)(=|$)/.test(a) || /^-[a-zA-Z0-9]*f/.test(a) && !a.startsWith('--') || /^\+./.test(a));
+}
+
+const VERCEL_SAFE = new Set(['dev', 'env', 'link', 'pull', 'build', 'login', 'logout', 'whoami', 'logs', 'ls', 'list', 'inspect', 'help', 'init', 'switch', 'teams', 'project', 'projects', 'domains', 'dns', 'certs', 'secrets', 'git', 'telemetry', 'integration', 'bisect', 'open', 'target', 'cache', 'mcp', 'curl', 'httpstat', 'blob']);
+const WRANGLER_OPTS_WITH_VALUE = ['-e', '--env', '-c', '--config', '--cwd', '--name'];
+
+function deploy(ws, i) {
+  const t = tool(ws[i]);
+  const rest = ws.slice(i + 1);
+  if (t === 'wrangler') {
+    const [a, b] = positionals(ws, i, 2, WRANGLER_OPTS_WITH_VALUE);
+    return ['deploy', 'publish', 'rollback'].includes(a)
+      || a === 'versions' && ['deploy', 'upload'].includes(b)
+      || a === 'pages' && ['deploy', 'publish'].includes(b)
+      || a === 'triggers' && b === 'deploy';
+  }
+  if (t === 'opennextjs-cloudflare') return ['deploy', 'upload'].includes(positionals(ws, i, 1)[0]);
+  if (t === 'vercel') {
+    if (rest.some(a => /^--prod(=|$)/.test(a))) return true;
+    const [sub] = positionals(ws, i, 1, ['--scope', '--token', '-t', '-S', '--cwd', '-A', '--local-config', '-Q', '--global-config', '--team', '-T']);
+    if (!sub) return !rest.some(a => /^(-v|--version|-h|--help)$/.test(a));
+    return !VERCEL_SAFE.has(sub); // deploy, promote, redeploy, rollback, alias, or a path to deploy
+  }
+  if (t === 'netlify' || t === 'ntl') return positionals(ws, i, 1)[0] === 'deploy';
+  if (t === 'firebase') return /(^|:)deploy$/.test(positionals(ws, i, 1, ['-P', '--project'])[0] ?? '');
+  if (t === 'fly' || t === 'flyctl') return positionals(ws, i, 1)[0] === 'deploy';
+  if (t === 'gcloud') return positionals(ws, i, 3).includes('deploy');
+  if (t === 'amplify') return positionals(ws, i, 1)[0] === 'publish';
+  if (t === 'railway') return ['up', 'deploy', 'redeploy'].includes(positionals(ws, i, 1)[0]);
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(t)) {
+    // `npm run deploy`, `pnpm --filter web run deploy:prod`, `yarn deploy`: any package script named deploy*.
+    const [a, b] = positionals(ws, i, 2, ['--filter', '-F', '--prefix', '-C', '--dir', '--workspace', '-w', '--cwd']);
+    const script = ['run', 'run-script'].includes(a) ? b : a;
+    return /^deploy([:-]|$)/.test(script ?? '');
+  }
+  return false;
+}
+
+// Index of the program a simple command runs, past `VAR=value` prefixes and wrappers (`sudo`, `env`,
+// `npx`, `pnpm dlx`, …) and their options.
+const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'time', 'nohup', 'nice', 'npx', 'pnpx', 'bunx', 'dotenv', 'cross-env']);
+const WRAPPER_OPTS_WITH_VALUE = ['-p', '--package', '-u', '--user', '-g', '--group', '-n', '-e', '-C', '--chdir'];
+const isAssignment = (w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
+function programIndex(ws) {
+  let i = 0;
+  for (;;) {
+    while (i < ws.length && isAssignment(ws[i])) i++;
+    if (i >= ws.length) return i;
+    const t = tool(ws[i]);
+    let wrapped = WRAPPERS.has(t);
+    if (!wrapped && ['npm', 'pnpm', 'yarn', 'bun'].includes(t) && ['exec', 'x', 'dlx'].includes(ws[i + 1])) { i++; wrapped = true; }
+    if (!wrapped) return i;
+    i++;
+    while (i < ws.length && (ws[i].startsWith('-') || isAssignment(ws[i]))) {
+      if (ws[i] === '--') { i++; break; }
+      if (WRAPPER_OPTS_WITH_VALUE.includes(ws[i])) i++;
+      i++;
+    }
+  }
+}
+
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'cmd']);
+
+function simpleCommandReason(cmd) {
+  const ws = words(cmd);
+  const i = programIndex(ws);
+  if (i >= ws.length) return null;
+  const t = tool(ws[i]);
+  if (t === 'git' && forcePush(ws, i)) return REASONS.force;
+  if (deploy(ws, i)) return REASONS.deploy;
+  // A command line run by another program: `bash -c "…"`, `powershell -Command …`, `cmd /c …`, `eval "…"`.
+  if (t === 'eval') return commandReason(ws.slice(i + 1).join(' '));
+  if (SHELLS.has(t)) {
+    const c = ws.findIndex((w, j) => j > i && /^(-[a-z]*c|-command|\/c|\/k)$/i.test(w));
+    if (c > 0) return commandReason(ws.slice(c + 1).join(' '));
+  }
+  return null;
+}
 
 export function commandReason(command) {
   const c = String(command ?? '');
-  if (DEPLOY.test(c)) return REASONS.deploy;
-  if (/\bgit\s+push\b/.test(c) && FORCE.test(c)) return REASONS.force;
   if (ENV_WRITE.test(c)) return 'siteproof blocks writes to .env files (secrets).';
+  for (const part of splitCommands(c)) {
+    const r = simpleCommandReason(part);
+    if (r) return r;
+  }
+  return null;
+}
+
+// --- edits ---
+
+// The scripts the fix workflow runs as its build gate (config() in project.mjs).
+const GATE_SCRIPT = /"(build|lint|typecheck|type-check)"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+const LOOSEN = [
+  [/--no-lint\b/, '--no-lint'],
+  [/--no-type-?check\b/, '--no-typecheck'],
+  [/--no-verify\b/, '--no-verify'],
+  [/\|\|\s*(true|:|exit\s+0)(\s|$)/, '|| true'],
+  [/;\s*(true|exit\s+0)(\s|$)/, '; exit 0'],
+  [/^\s*(echo|true|exit\s+0|:)(\s|$)/, 'a no-op'],
+  [/--quiet\b/, '--quiet'],
+  [/--max-warnings[= ]+[1-9]/, '--max-warnings > 0'],
+];
+const gateScripts = (text) => Object.fromEntries([...String(text ?? '').matchAll(GATE_SCRIPT)].map(m => [m[1], m[2]]));
+
+/**
+ * A package.json change that weakens the build gate: a build/lint/typecheck script removed, replaced by
+ * something that no longer runs the old command, or given a flag or no-op that hides failures.
+ * `added`/`removed`: the changed text. Returns a description, or null.
+ */
+export function scriptsLoosened(added, removed) {
+  const now = gateScripts(added), before = gateScripts(removed);
+  for (const [name, old] of Object.entries(before)) {
+    if (!(name in now)) return `"${name}" script removed`;
+    if (!now[name].includes(old)) return `"${name}" changed from "${old}" to "${now[name]}"`;
+  }
+  for (const [name, cmd] of Object.entries(now)) {
+    for (const [re, label] of LOOSEN) {
+      if (re.test(cmd) && !re.test(before[name] ?? '')) return `"${name}": ${label}`;
+    }
+  }
   return null;
 }
 
@@ -44,6 +225,8 @@ export function decide({ command, paths = [], added = '', removed = '' }, fixing
   if (paths.some(p => ENV_FILE.test(p))) return REASONS.env;
   if (!fixing) return null;
   if (paths.some(p => LINT_TS_CONFIG.test(p))) return REASONS.config;
+  const loosened = paths.some(p => PACKAGE_JSON.test(p)) && scriptsLoosened(added, removed);
+  if (loosened) return REASONS.scripts(loosened);
   const token = suppressionAdded(added, removed);
   return token ? REASONS.suppress(token) : null;
 }
@@ -83,6 +266,7 @@ export function diffViolations(diffText) {
   for (const f of parsePatch(diffText)) {
     if (ENV_FILE.test(f.path)) out.push(`${f.path}: ${REASONS.env}`);
     else if (LINT_TS_CONFIG.test(f.path)) out.push(`${f.path}: ${REASONS.config}`);
+    else if (PACKAGE_JSON.test(f.path)) { const l = scriptsLoosened(f.added, f.removed); if (l) out.push(`${f.path}: ${REASONS.scripts(l)}`); }
     const token = suppressionAdded(f.added, f.removed);
     if (token) out.push(`${f.path}: ${REASONS.suppress(token)}`);
   }

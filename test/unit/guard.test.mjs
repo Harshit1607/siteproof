@@ -61,3 +61,63 @@ test('commit gate: a Fix commit may not touch .env or lint/TS config, or add sup
   assert.equal(diffViolations(`diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+KEY=1`).length, 1);
   assert.deepEqual(diffViolations(diff('app/a.tsx', '--- not a header, a removed line starting with --')), [], 'hunk lines are never read as file headers');
 });
+
+test('force pushes are caught with git options before push, and only in the push itself', () => {
+  for (const c of [
+    'git -C /repo push --force origin main', 'git -c push.default=current push -f', 'git --git-dir=.git push -uf origin main',
+    'git -C "/my repo" push origin +main', 'git push --mirror', 'git push --force-with-lease=main:abc origin main',
+    'cd app && git push -f', 'FOO=1 git push --force', 'sudo -u ci git push -f', 'bash -c "git push --force origin main"',
+    'powershell -Command git push --force', 'eval "git push -f"', 'git status; git push -f', '(cd app && git push -f)', 'echo $(git push -f)',
+  ]) assert.ok(decide(bash(c), false), c);
+  for (const c of [
+    'git push origin main && rm -rf .next', 'git push -u origin siteproof/2026-09-22 | tee push.log', 'git fetch -f origin',
+    'git log --format=%H -n 1', 'git commit -m "no force push here: git push -f is blocked"', 'rm -rf node_modules; git push',
+  ]) assert.equal(decide(bash(c), false), null, c);
+});
+
+test('deploys to the common hosts are blocked; their non-deploy commands are not', () => {
+  for (const c of [
+    'npx wrangler versions deploy', 'wrangler versions upload', 'wrangler pages deploy out', 'wrangler --env prod deploy', 'wrangler rollback',
+    'npx opennextjs-cloudflare upload', 'opennextjs-cloudflare deploy', 'pnpm dlx wrangler deploy', 'node_modules/.bin/wrangler deploy',
+    'vercel --prod', 'vercel', 'npx vercel deploy --prebuilt', 'vercel promote https://x.vercel.app', 'vercel ./dist',
+    'netlify deploy --prod', 'netlify deploy', 'npx netlify-cli deploy', 'npx vercel@latest --prod', 'npx -y @opennextjs/cloudflare@1.2 deploy', 'npx firebase-tools deploy', 'firebase deploy --only hosting', 'firebase hosting:channel:deploy pr-1',
+    'fly deploy', 'gcloud run deploy web --source .', 'npm run deploy:prod', 'pnpm --filter web run deploy', 'yarn deploy',
+  ]) assert.ok(decide(bash(c), false), c);
+  for (const c of [
+    'wrangler dev', 'wrangler versions list', 'npx opennextjs-cloudflare build', 'opennextjs-cloudflare preview', 'vercel dev', 'vercel env pull',
+    'vercel --version', 'vercel build', 'netlify dev', 'netlify build', 'firebase emulators:start', 'grep -r vercel package.json',
+    'echo "deploy with vercel --prod"', 'git commit -m "deploy to vercel"', 'npm run build', 'pnpm run deployment-notes',
+  ]) assert.equal(decide(bash(c), false), null, c);
+});
+
+test('.env writes from PowerShell and node are blocked', () => {
+  for (const c of [
+    'Set-Content -Path .env -Value "KEY=1"', '"KEY=1" | Out-File .env.local', 'Add-Content .env "X=1"',
+    'node -e "fs.writeFileSync(\'.env\', \'X=1\')"', 'node -e "require(\'fs\').appendFileSync(\'.env.production\', \'X\')"',
+  ]) assert.ok(decide(bash(c), false), c);
+  assert.equal(decide(bash('Get-Content .env'), false), null);
+  assert.equal(decide(bash('Set-Content .envrc.md x'), false), null);
+});
+
+test('during a fix run: no lint config or suppressions of other linters, no loosened gate scripts', () => {
+  for (const p of ['.eslintignore', 'jsconfig.json', 'apps/web/.oxlintrc.json', 'biome.jsonc']) assert.ok(decide(edit(p), true), p);
+  assert.ok(decide(edit('app/page.tsx', '// biome-ignore lint/a11y/useAltText: x\n<img />'), true));
+  assert.ok(decide(edit('app/page.tsx', '// oxlint-disable-next-line\nfoo()'), true));
+  const pkg = (added, removed) => edit('package.json', added, removed);
+  assert.ok(decide(pkg('"lint": "echo skip"', '"lint": "next lint"'), true), 'lint replaced by a no-op');
+  assert.ok(decide(pkg('"build": "next build --no-lint"', '"build": "next build"'), true), 'build told not to lint');
+  assert.ok(decide(pkg('"typecheck": "tsc --noEmit || true"', '"typecheck": "tsc --noEmit"'), true));
+  assert.ok(decide(pkg('"scripts": {\n  "build": "next build"\n}', '"scripts": {\n  "build": "next build",\n  "lint": "eslint ."\n}'), true), 'lint script removed');
+  assert.ok(decide({ tool_name: 'Write', tool_input: { file_path: 'package.json', content: '{"scripts":{"lint":"echo ok"}}' } }, true), 'whole-file write');
+  assert.equal(decide(pkg('"build": "next build && next-sitemap"', '"build": "next build"'), true), null, 'adding a step keeps the gate');
+  assert.equal(decide(pkg('"dependencies": { "next-sitemap": "^4" }', '"dependencies": {}'), true), null);
+  assert.equal(decide(pkg('"lint": "echo skip"', '"lint": "next lint"'), false), null, 'outside a fix run the user may edit scripts');
+});
+
+test('commit gate: loosened scripts and other linters\' suppressions fail the build step too', () => {
+  const diff = (path, lines) => `diff --git a/${path} b/${path}\nindex 1..2 100644\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n${lines}`;
+  assert.match(diffViolations(diff('package.json', '-    "lint": "next lint",\n+    "lint": "echo skip",'))[0], /package\.json.*"lint"/);
+  assert.match(diffViolations(diff('app/page.tsx', '+// biome-ignore lint: x'))[0], /biome-ignore/);
+  assert.equal(diffViolations(diff('.eslintignore', '+app/')).length, 1);
+  assert.deepEqual(diffViolations(diff('package.json', '-    "next": "16.0.0",\n+    "next": "16.0.1",')), []);
+});
