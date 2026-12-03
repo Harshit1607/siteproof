@@ -159,7 +159,8 @@ if (cmd === 'baseline') {
     const res = await withPreview(async (url) => {
       await capture(url, pages, final, { hideSelectors: cfg.hideSelectors });
       mkdirSync(wd('shots', 'diff'), { recursive: true });
-      const results = shots.map(s => ({ ...s, ratio: diffImages(join(base, s.name), join(final, s.name), wd('shots', 'diff', s.name)) }));
+      const results = [];
+      for (const s of shots) results.push({ ...s, ratio: await diffImages(join(base, s.name), join(final, s.name), wd('shots', 'diff', s.name)) });
       const changed = results.filter(r => uiVerdict(r.ratio, cfg.uiThreshold).changed);
       if (changed.length) return { results, changed };
       log('UI unchanged. Final Lighthouse + checks on the same preview…');
@@ -181,7 +182,7 @@ if (cmd === 'baseline') {
     const idx = commits.length === 1 ? 0 : await bisect(commits, (n) => atRef(commits[n - 1].sha, () => withPreview(async (url) => {
       const dir = wd('shots', `bisect-${n}`);
       await capture(url, [target.page], dir, { hideSelectors: cfg.hideSelectors });
-      return uiVerdict(diffImages(join(base, target.name), join(dir, target.name)), cfg.uiThreshold).changed;
+      return uiVerdict(await diffImages(join(base, target.name), join(dir, target.name)), cfg.uiThreshold).changed;
     }, cfg)));
     const culprit = commits[idx];
     const keep = wd('ui', slug(culprit.key));

@@ -17,11 +17,5 @@
     "@opennextjs/cloudflare": "1.20.6",
     "wrangler": "4.136.2"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "workerd",
-      "sharp"
-    ]
-  }
+  "packageManager": "pnpm@10.34.9"
 }

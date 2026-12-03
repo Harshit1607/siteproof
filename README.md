@@ -30,7 +30,7 @@ Agents that can run subagents get one per role (auditors, planner, fixer). Agent
 
 From a clone: `claude --plugin-dir /path/to/siteproof`, `omp plugin marketplace add /path/to/siteproof`, or `npx skills add /path/to/siteproof`.
 
-Needs Node 20+, npm, git, and Chrome/Chromium (Lighthouse uses installed Chrome, falling back to Playwright's). No Python. `gh` (logged in) is only needed to file issues and open the PR; without a GitHub remote siteproof runs dry and writes `siteproof/pr-body.md` and `siteproof/issues/deferred-fixes.md` instead.
+Needs Node 20+, npm, git, and Chrome/Chromium (Lighthouse uses installed Chrome, falling back to Playwright's; set `SITEPROOF_CHROME` to a browser binary to choose one. Under WSL the Windows Chrome is skipped). No Python. `gh` (logged in) is only needed to file issues and open the PR; without a GitHub remote siteproof runs dry and writes `siteproof/pr-body.md` and `siteproof/issues/deferred-fixes.md` instead.
 
 ## How it proves things
 
@@ -91,7 +91,7 @@ Defaults: `preview` script if present (else `start`), port 8787 when it runs Ope
 
 ```bash
 npm run setup            # link the skill's dependencies (Lighthouse, Playwright + Chromium) from the shared cache
-npm test                 # pure decision logic, Plan, issues, PR body, routes, rules and hooks, setup
+npm test                 # pure decision logic, Plan, issues, PR body, routes, rules and hooks, setup (no setup needed; CI runs it)
 npm run fixture          # install + build the fixture Next.js site (test/fixture-site)
 npm run test:int         # checks, measure and screenshots against the fixture on the local Workers runtime
 npm run test:e2e         # the whole fix flow on a git copy of the fixture, fixer simulated (~30 min)

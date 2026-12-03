@@ -1,8 +1,16 @@
 // Writes a large, unoptimised hero PNG (a known Speed defect). Deterministic noise.
 import { existsSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 const out = new URL('./public/hero.png', import.meta.url);
 if (!existsSync(out)) {
-  const { PNG } = await import('pngjs'); // resolved from the siteproof repo root; only needed on first build
+  // pngjs is one of the skill's dependencies, so it resolves from skills/siteproof/ once `npm run setup`
+  // has linked them; only needed on the first build.
+  const require = createRequire(new URL('../../skills/siteproof/package.json', import.meta.url));
+  let PNG;
+  try { ({ PNG } = require('pngjs')); } catch {
+    console.error('make-hero: pngjs not found in skills/siteproof/node_modules. Run `npm run setup` in the siteproof repo first.');
+    process.exit(1);
+  }
   const png = new PNG({ width: 1600, height: 900 });
   let s = 42;
   for (let i = 0; i < png.data.length; i += 4) {
