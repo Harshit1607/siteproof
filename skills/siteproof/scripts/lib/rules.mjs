@@ -30,14 +30,19 @@ export const REASONS = {
 
 /** Simple commands of a command line: split outside quotes at ; & && || | newlines, and the edges of
  * subshells and command substitutions ( ) ` so `(git push -f)` and `$(…)` are read too. Substitutions inside
- * double quotes run as well (`echo "$(wrangler deploy)"`), so they are read as commands of their own. Heredoc
- * bodies are stdin, not commands; only the substitutions of an unquoted one run. */
+ * double quotes run as well (`echo "$(wrangler deploy)"`), so they are read as commands of their own. A heredoc
+ * fed to a program that only reads it (`cat`, `git commit -F -`) is data, not commands; only the substitutions of
+ * an unquoted one run. Fed to anything else (`bash`, `ssh host`, `node`), its lines are read as commands. */
 const HEREDOC = /(<<[-~]?[ \t]*(['"]?)(\w+)\2[^\n]*\n)((?:[^\n]*\n)*?)[ \t]*\3[ \t]*(?=\n|$)/g;
 export function splitCommands(line) {
   const out = [];
   let cur = '', q = null;
-  const s = String(line ?? '').replace(HEREDOC, (_, head, quote, _d, body) =>
-    head + (quote ? '' : (body.match(/\$\([^)]*\)|`[^`]*`/g) ?? []).join('\n')));
+  const s = String(line ?? '').replace(HEREDOC, (all, head, quote, _d, body, at, text) => {
+    const ws = words(text.slice(0, at).split(/[;&|\n()`]/).pop());
+    const owner = tool(ws[programIndex(ws)] ?? '');
+    if (!NO_EXEC.has(owner) && owner !== 'git' && owner !== 'gh') return all;
+    return head + (quote ? '' : (body.match(/\$\([^)]*\)|`[^`]*`/g) ?? []).join('\n'));
+  });
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q === '"' && (c === '`' || c === '$' && s[i + 1] === '(')) {
@@ -186,7 +191,7 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'pow
 // Programs judged above by what they run. Any other program may run its arguments (`doppler run …`, `ssh host …`,
 // `watch …`, `concurrently "…"`), so they are searched for a deploy or force push, unless it only prints or reads them.
 const DEPLOY_TOOLS = new Set(['wrangler', 'opennextjs-cloudflare', 'vercel', 'netlify', 'ntl', 'firebase', 'fly', 'flyctl', 'gcloud', 'amplify', 'railway']);
-const NO_EXEC = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'less', 'more', 'head', 'tail', 'ls', 'cd', 'mkdir', 'touch', 'rm', 'test', 'Write-Output', 'Write-Host', 'Select-String', 'Get-Content']);
+const NO_EXEC = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'less', 'more', 'head', 'tail', 'ls', 'cd', 'mkdir', 'touch', 'rm', 'test', 'tee', 'Write-Output', 'Write-Host', 'Select-String', 'Get-Content']);
 // siteproof's own scripts (`node S/proof.mjs undo … --detail "…"`) only record their arguments.
 const SITEPROOF_SCRIPT = /(^|[\\/])(proof|plan|ship|git|measure|screenshot|setup|checks[\\/]run)\.mjs$/;
 
