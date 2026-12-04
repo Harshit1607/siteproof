@@ -8,15 +8,15 @@
 //   node proof.mjs checks                           SEO/GEO check flips vs Baseline; undo unproven/regressing Fixes
 //   node proof.mjs ui                               screenshots vs Baseline; bisect + undo UI changers; final numbers
 //   node proof.mjs status                           one line per Fix
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { measure } from './measure.mjs';
 import { runChecks } from './checks/run.mjs';
 import { capture, diffImages, shotName, WIDTHS } from './screenshot.mjs';
-import { speedVerdict, checkFlipVerdict, uiVerdict, bisect } from './lib/decide.mjs';
+import { speedVerdict, checkFlipVerdict, uiVerdict, bisect, regressedAt } from './lib/decide.mjs';
 import { routeOfFile, uiPages } from './lib/routes.mjs';
-import { wd, readJson, writeJson, config, sh, git, withPreview, fixCommits, dropCommit, atRef, TRAILER, headSha, isAncestor, treeState, rangeFiles, ignoredPaths } from './lib/project.mjs';
+import { DIR, wd, readJson, writeJson, config, sh, git, withPreview, fixCommits, dropCommit, atRef, TRAILER, headSha, isAncestor, treeState, rangeFiles, ignoredPaths } from './lib/project.mjs';
 import { diffViolations, junkPath } from './lib/rules.mjs';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { reason: { type: 'string' }, log: { type: 'string' }, detail: { type: 'string' } } });
@@ -75,18 +75,25 @@ async function tracked(what, fn) {
 const previewed = (what, fn) => tracked(what, () => withPreview(fn, cfg));
 
 const generated = (p) => (run.generated ?? []).some(g => p === g || (g.endsWith('/') && p.startsWith(g)));
+// Untracked files a fixer created: not siteproof's own folder, not made by siteproof's steps, not junk.
+const looseFiles = () => treeState().untracked.filter(p => !p.startsWith(`${DIR}/`) && !generated(p) && !junkPath(p));
 
 /**
  * Undo Fix k. The Fix being worked on (the commits since run.lastHead, when k's commit is among them or
- * k never committed) is removed whole, extra commits included; an earlier kept Fix is dropped by its commit.
+ * k never committed) is removed whole: extra commits, uncommitted edits and files it created. An earlier
+ * kept Fix is dropped by its commit.
  */
 function undo(k, patch) {
   const c = fixCommits(run.base).find(x => x.key === k);
   const head = headSha();
   const lh = run.lastHead;
-  const attempt = lh && head !== lh && isAncestor(lh, head) &&
+  const attempt = lh && isAncestor(lh, head) &&
     (!c || git(['rev-list', `${lh}..${head}`]).stdout.split('\n').includes(c.sha));
-  const how = attempt ? (git(['reset', '--hard', lh]).code === 0 ? 'reset' : 'failed') : c ? dropCommit(c.sha) : 'no-commit';
+  let how;
+  if (attempt) {
+    how = git(['reset', '--hard', lh]).code !== 0 ? 'failed' : head === lh ? 'no-commit' : 'reset';
+    if (how !== 'failed') for (const p of looseFiles()) rmSync(p, { recursive: true, force: true });
+  } else how = c ? dropCommit(c.sha) : 'no-commit';
   if (how === 'failed') throw new Error(`could not undo ${k}; resolve git state by hand`);
   run.lastHead = headSha();
   record(k, { ...patch, undone: how, parent: undefined });
@@ -112,9 +119,8 @@ function fixCommitOrExit(k) {
     refuse(`${commits.length} commits since the previous Fix (${parent.slice(0, 12)}): a Fix must be exactly one commit, or the rules and undo only see part of it.\n` +
       `The fixer squashes its own commits: git reset --soft ${parent} && git commit -m "siteproof(<area>): <title>" -m "<what changed>" -m "${TRAILER}: ${k}"`);
   }
-  const { untracked, changed: dirty } = treeState();
-  const changed = dirty.filter(p => !(run.rewritten ?? []).includes(p)); // the build's own rewrites, warned about already
-  const loose = untracked.filter(p => !generated(p) && !junkPath(p));
+  const changed = treeState().changed.filter(p => !(run.rewritten ?? []).includes(p)); // the build's own rewrites, warned about already
+  const loose = looseFiles();
   if (changed.length || loose.length) {
     refuse(`The Fix left changes outside its commit, so the commit isn't what Proof would measure:\n${[...changed.map(p => `  modified  ${p}`), ...loose.map(p => `  untracked ${p}`)].join('\n')}\n` +
       `If the Fix needs them: git add -- <those paths> && git commit --amend --no-edit. If not, the fixer restores or deletes what it changed.`);
@@ -257,7 +263,9 @@ if (cmd === 'baseline') {
       log(`Checks ${v.regressions.join(', ')} went pass → fail; bisecting ${commits.length} commits…`);
       const idx = await bisect(commits, (n) => atRef(commits[n - 1].sha, async () => {
         const r = await previewed('A bisect step', (url) => checksSure(url, v.regressions));
-        return v.regressions.some(id => r.checks[id]?.state === 'fail');
+        const step = regressedAt(v.regressions, r.checks);
+        if (step.unmeasured.length) log(`Bisect step at ${commits[n - 1].key} could not measure ${ids(step.unmeasured)}, even on a second try; counted as bad so blame can't move to a later Fix.`);
+        return step.bad;
       }));
       const culprit = commits[idx];
       undo(culprit.key, { status: 'failed-proof', detail: `made passing checks fail: ${ids(v.regressions)}` });

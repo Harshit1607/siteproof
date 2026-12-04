@@ -40,7 +40,7 @@ Before this: SKILL.md §1–2 (find `SKILL_DIR`, run setup). Below, `S` means `<
    ```
    It returns a JSON array of Fixes. Save it to `siteproof/fixes.json`, then run `node "S/plan.mjs" validate`. If it reports errors, send them back to the planner (a follow-up, SKILL.md §3) and save its corrected array; repeat until it validates.
 
-4. **Link to earlier deferred work.** Run `node "S/ship.mjs" sync`. It marks Fixes that match an open problem in a siteproof issue, ticks each tracked problem this audit no longer finds, and closes an issue once every box in it is ticked. (Skipped automatically without a GitHub remote.)
+4. **Link to earlier deferred work.** Run `node "S/ship.mjs" sync`. It marks Fixes that match an open problem in a siteproof issue, ticks each tracked problem this audit no longer finds, and closes an issue once every box in it is ticked. If any check was inconclusive this audit, it ticks and closes nothing and says so on each open issue. (Skipped automatically without a GitHub remote.)
 
 5. **Write the Plan.** Run `node "S/plan.mjs" render --url "<the url>"`. Read `siteproof/plan.md`.
 

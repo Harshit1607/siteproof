@@ -155,6 +155,44 @@ test('the deferred issue stays the full backlog: new keys go in the body, boxes 
   assert.deepEqual(openKeysOf(s.issues[0].body), []);
 });
 
+// SP-08: an audit that couldn't measure a check says nothing about the problems it tracks.
+test('sync ticks and closes nothing while any audit check is inconclusive', (t) => {
+  writeFileSync(state, JSON.stringify({ calls: [], comments: [], issues: [] }));
+  const keys = ['seo:sitemap', 'geo:robots-ai'];
+  put('fixes.json', keys.map(k => fix(k, area(k))));
+  put('plan.md', planFor([], keys));
+  put('run.json', { date: '2026-09-22', fixes: {} });
+  ship('issues');
+
+  // Next audit: /sitemap.xml answers 429 and /robots.txt 503, so no Finding and no fixes.json row.
+  t.after(() => rmSync(join(project, 'siteproof', 'audit', 'checks.json'), { force: true }));
+  put('audit/checks.json', { checks: {
+    'seo.sitemap': { state: 'inconclusive', pass: false, failures: [], inconclusive: '/sitemap.xml HTTP 429' },
+    'geo.robots-ai': { state: 'inconclusive', pass: false, failures: [], inconclusive: '/robots.txt HTTP 503' },
+    'seo.title': { state: 'pass', pass: true, failures: [] },
+  } });
+  put('fixes.json', []);
+  const sync = ship('sync');
+  assert.deepEqual(sync.ticked, {});
+  assert.deepEqual(sync.closedStale, []);
+  assert.deepEqual(sync.tickingSkipped, { inconclusive: ['seo.sitemap', 'geo.robots-ai'] });
+  let s = gh();
+  assert.equal(s.issues[0].state, 'OPEN');
+  assert.deepEqual(openKeysOf(s.issues[0].body).sort(), ['geo:robots-ai', 'seo:sitemap']);
+  const note = s.comments.find(c => c.number === 100).body;
+  assert.match(note, /seo\.sitemap/);
+  assert.match(note, /geo\.robots-ai/);
+
+  // Once the audit measures everything, the same sync ticks and closes as before.
+  put('audit/checks.json', { checks: { 'seo.sitemap': { state: 'pass', pass: true, failures: [] }, 'geo.robots-ai': { state: 'pass', pass: true, failures: [] } } });
+  const again = ship('sync');
+  assert.deepEqual(again.closedStale, [100]);
+  assert.equal(again.tickingSkipped, undefined);
+  s = gh();
+  assert.equal(s.issues[0].state, 'CLOSED');
+  assert.deepEqual(openKeysOf(s.issues[0].body), []);
+});
+
 test('issues reuses the open deferred-fix issue even when none of this run\'s keys are in it yet', () => {
   writeFileSync(state, JSON.stringify({ calls: [], comments: [], issues: [] }));
   put('fixes.json', [fix('seo:og', 'SEO')]);

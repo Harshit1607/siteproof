@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rank, score, speedVerdict, checkFlipVerdict, uiVerdict, bisect, median, stateOf } from '../../skills/siteproof/scripts/lib/decide.mjs';
+import { rank, score, speedVerdict, checkFlipVerdict, uiVerdict, bisect, median, stateOf, regressedAt } from '../../skills/siteproof/scripts/lib/decide.mjs';
 
 const fix = (key, impact, effort, confidence = 1) => ({ key, area: key.split(':')[0], impact, effort, confidence });
 
@@ -118,6 +118,17 @@ test('bisect finds the first bad commit with few probes', async () => {
     assert.equal(idx, culprit);
     assert.ok(probes <= 3);
   }
+});
+
+// The finding's scenario: kept [A, B], A broke seo.title, and the probe with only A applied times out
+// twice. Calling that step good blamed B; it must stay on A.
+test('a bisect step that still cannot measure a regressed check never moves blame to a later Fix', async () => {
+  const fail = { state: 'fail', pass: false }, unsure = { state: 'inconclusive', pass: false, inconclusive: 'timed out' };
+  const at = { 1: { 'seo.title': unsure }, 2: { 'seo.title': fail } };
+  const idx = await bisect(['A', 'B'], async (n) => regressedAt(['seo.title'], at[n]).bad);
+  assert.equal(idx, 0);
+  assert.deepEqual(regressedAt(['seo.title', 'seo.og'], { 'seo.title': unsure, 'seo.og': { state: 'pass', pass: true } }), { bad: true, unmeasured: ['seo.title'] });
+  assert.deepEqual(regressedAt(['seo.title'], { 'seo.title': { state: 'pass', pass: true } }), { bad: false, unmeasured: [] });
 });
 
 test('median', () => {

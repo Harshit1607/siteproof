@@ -3,7 +3,8 @@
 // --dry-run) nothing is sent: issue and PR bodies are written to siteproof/ instead.
 //   node ship.mjs keys                 open problems in siteproof issues → {key: number} (for the planner)
 //   node ship.mjs sync                 audit time: mark fixes.json rows that match open issues; tick problems the
-//                                      audit no longer finds; close an issue once every box is ticked
+//                                      audit no longer finds; close an issue once every box is ticked (neither
+//                                      when any audit check was inconclusive)
 //   node ship.mjs issues [--dry-run]   keep every Deferred Fix in the single deferred-fix checklist issue (body rewritten)
 //   node ship.mjs pr [--dry-run]       render the PR body, push the branch, open one PR against main
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
@@ -63,9 +64,19 @@ if (cmd === 'keys') {
   const date = new Date().toISOString().slice(0, 10);
   const current = fixes.map(f => f.key);
   const ticked = {}, closed = [];
+  // A key missing from fixes.json may only mean the audit couldn't measure it, so any inconclusive check
+  // stops all ticking. ponytail: all-or-nothing; a key → proving-checks mapping kept in the issue would
+  // let the measured keys tick.
+  const checks = auditChecks() ?? {};
+  const unsure = Object.keys(checks).filter(id => checks[id]?.state === 'inconclusive');
+  if (unsure.length) say(`could not measure ${unsure.join(', ')}: no tracked problem is ticked or closed this time.`);
   mkdirSync(wd('issues'), { recursive: true });
   for (const i of open) {
     if (!keysOf(i.body).length) continue; // not a siteproof-tracked issue
+    if (unsure.length) {
+      if (openKeysOf(i.body).length) gh(['issue', 'comment', String(i.number), '--body', `siteproof re-audited the site on ${date} but could not measure \`${unsure.join('`, `')}\`, so no problem in this issue was ticked this time.`]);
+      continue;
+    }
     const t = tickGone(i.body, current, { date });
     if (t.ticked.length) {
       ticked[i.number] = t.ticked;
@@ -79,7 +90,7 @@ if (cmd === 'keys') {
     gh(['issue', 'close', String(i.number), '--reason', 'completed']);
     closed.push(i.number);
   }
-  console.log(JSON.stringify({ matched: Object.fromEntries(fixes.filter(f => f.issue).map(f => [f.key, f.issue])), ticked, closedStale: closed }, null, 2));
+  console.log(JSON.stringify({ matched: Object.fromEntries(fixes.filter(f => f.issue).map(f => [f.key, f.issue])), ticked, closedStale: closed, ...(unsure.length ? { tickingSkipped: { inconclusive: unsure } } : {}) }, null, 2));
 } else if (cmd === 'issues') {
   const run = readJson(wd('run.json'));
   const fixes = loadFixes();

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,3 +124,32 @@ test('undo removes everything the current Fix attempt committed, and the next Fi
   assert.equal(p.run().lastHead, base);
   assert.equal(p.run().fixes['seo:title'].status, 'broke-build');
 });
+
+// An undone attempt must not leave its files behind for the next Fix's build to refuse.
+for (const [name, attempt] of [
+  ['the fixer never committed', (p) => { p.put('app/page.tsx', 'export const a = 2;\n'); p.put('lib/urls.ts', 'export const u = 1;\n'); }],
+  ['the fixer committed but left a new file untracked', (p) => {
+    p.put('app/sitemap.ts', 'export default () => [];\n');
+    p.commit('seo:title', 'app/sitemap.ts');
+    p.put('lib/urls.ts', 'export const u = 1;\n');
+  }],
+]) {
+  test(`undoing an attempt clears its leftovers (${name}), so the next Fix builds`, (t) => {
+    const p = project(t);
+    const base = p.git('rev-parse', 'HEAD');
+    p.put('.next/cache/x', 'build output stays');
+    attempt(p);
+    assert.equal(p.build('seo:title').code, 3);
+    const r = spawnSync(process.execPath, [proof, 'undo', 'seo:title', '--reason', 'broke-build'], { cwd: p.dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(p.git('rev-parse', 'HEAD'), base);
+    assert.equal(p.git('status', '--porcelain'), '', 'nothing of the attempt is left');
+    assert.ok(existsSync(join(p.dir, '.next/cache/x')), 'ignored build output untouched');
+    assert.ok(existsSync(join(p.dir, 'siteproof/run.json')), 'siteproof/ untouched');
+
+    p.put('public/robots.txt', 'User-agent: *\nAllow: /\n');
+    p.commit('geo:robots-ai', 'public/robots.txt');
+    const next = p.build('geo:robots-ai');
+    assert.equal(next.code, 0, next.out + next.err);
+  });
+}

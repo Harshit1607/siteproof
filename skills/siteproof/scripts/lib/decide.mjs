@@ -108,6 +108,15 @@ export function checkFlipVerdict(before, after, fixes) {
   return { results, regressions, unpicked, inconclusive };
 }
 
+/**
+ * One bisect step for checks that went pass → fail. A regressed check still unmeasurable at the step
+ * counts as bad: calling it good would move the blame to a later, innocent Fix.
+ */
+export function regressedAt(regressions, checks) {
+  const unmeasured = regressions.filter(id => is(checks[id], 'inconclusive'));
+  return { bad: unmeasured.length > 0 || regressions.some(id => is(checks[id], 'fail')), unmeasured };
+}
+
 export function uiVerdict(diffRatio, threshold = UI_THRESHOLD) {
   return { changed: diffRatio > threshold + EPS, diffRatio, threshold };
 }
