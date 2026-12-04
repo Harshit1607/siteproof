@@ -11,6 +11,7 @@ The orchestrator gives you `SKILL`, `SCRIPTS`, `URL`, `PROJECT`, `OUT` (absolute
 1. Run the checks:
    `node "<SCRIPTS>/checks/run.mjs" "<URL>" --area geo --out "<OUT>/checks-geo.json"`
    Check IDs: `geo.llms-txt`, `geo.robots-ai` (search crawlers + user fetchers; training bots are reported in `info.trainingBlocked` but never fail), `geo.js-off-content` (text, `<h1>`, JSON-LD and canonical present with JavaScript off).
+   Each check has a `state`: `pass`, `fail`, or `inconclusive` (siteproof couldn't measure it; `inconclusive` says why). An inconclusive check is not a pass and not a Finding by itself: report what it couldn't reach only if the source shows a real cause. If the command exits 2, the homepage didn't answer 200 (usually a WAF or bot challenge): return `[]` and say so in one line instead of auditing a challenge page.
 2. Find the cause in the source under `PROJECT`: is robots served from `public/robots.txt` or `app/robots.ts` (never both)? Which components are `'use client'` and hold the main copy behind `useEffect`/state, or fetch content client-side? Is there a `public/llms.txt` or an `app/llms.txt/route.ts`?
 3. Note the GEO problems the code shows even when a check passes: key facts (who, what, where, prices, contact) only in images, FAQ-like content without structure, no answer-first summary on key pages.
 

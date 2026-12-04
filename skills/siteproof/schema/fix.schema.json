@@ -19,6 +19,6 @@
     "checkIds": { "type": "array", "items": { "type": "string" }, "description": "SEO/GEO: check IDs that must flip fail → pass to prove the Fix (e.g. seo.title, geo.llms-txt)." },
     "content": { "type": "boolean", "description": "Content rewrite: listed as a suggestion and filed as a `content` issue, never applied." },
     "detail": { "type": "string", "description": "Instructions for the fixer: files, routes, exact change, Next.js convention to use." },
-    "issue": { "type": "integer", "description": "Set by `ship.mjs sync` when an open siteproof issue has this key." }
+    "issue": { "type": "integer", "description": "Set by `ship.mjs sync` when an open siteproof issue tracks this key as an open (unticked) problem." }
   }
 }

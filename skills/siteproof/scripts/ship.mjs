@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // GitHub side of siteproof. Run from the target project's root. Without a GitHub remote (or with
 // --dry-run) nothing is sent: issue and PR bodies are written to siteproof/ instead.
-//   node ship.mjs keys                 open siteproof issue keys → {key: number} (for the planner)
-//   node ship.mjs sync                 audit time: mark fixes.json rows that match open issues; comment + close stale ones
-//   node ship.mjs issues [--dry-run]   file a single issue containing every Deferred Fix (deduped by Fix keys)
+//   node ship.mjs keys                 open problems in siteproof issues → {key: number} (for the planner)
+//   node ship.mjs sync                 audit time: mark fixes.json rows that match open issues; tick problems the
+//                                      audit no longer finds; close an issue once every box is ticked (neither
+//                                      when any audit check was inconclusive)
+//   node ship.mjs issues [--dry-run]   keep every Deferred Fix in the single deferred-fix checklist issue (body rewritten)
 //   node ship.mjs pr [--dry-run]       render the PR body, push the branch, open one PR against main
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +13,7 @@ import { relative, basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { wd, readJson, writeJson, git, currentBranch, auditChecks } from './lib/project.mjs';
 import { gh, ghBlocker, listSiteproofIssues, ensureLabels } from './lib/gh.mjs';
-import { openIssueKeys, staleIssues, issueFor, combinedIssueFor, keyOf, keysOf, coveredByOthers } from './lib/issues.mjs';
+import { openIssueKeys, combinedIssueFor, mergeIssue, tickGone, checklistIssue, keysOf, openKeysOf, coveredByOthers } from './lib/issues.mjs';
 import { renderPrBody, prTitle } from './lib/prbody.mjs';
 import { unselected } from './lib/plan.mjs';
 
@@ -53,19 +55,42 @@ if (cmd === 'keys') {
 } else if (cmd === 'sync') {
   const raw = readJson(fixesFile);
   const fixes = loadFixes();
-  if (blocker) { say(`GitHub skipped (${blocker}): no issue matching or stale-closing this time.`); process.exit(0); }
+  if (blocker) { say(`GitHub skipped (${blocker}): no issue matching or ticking this time.`); process.exit(0); }
   const open = listSiteproofIssues('open');
   const keys = openIssueKeys(open);
   for (const f of fixes) { if (keys[f.key]) f.issue = keys[f.key]; else delete f.issue; }
   writeJson(fixesFile, Array.isArray(raw) ? fixes : { ...raw, fixes });
-  const stale = staleIssues(open, fixes.map(f => f.key));
-  for (const i of stale) {
-    const keys = keysOf(i.body);
-    const keyMsg = keys.length ? ` (\`${keys.join(', ')}\`)` : '';
-    gh(['issue', 'comment', String(i.number), '--body', `siteproof re-audited the site on ${new Date().toISOString().slice(0, 10)} and no longer finds the problems in this issue${keyMsg}. Closing.`]);
+  // Tick each tracked problem this audit no longer finds; close an issue only once nothing in it is open.
+  const date = new Date().toISOString().slice(0, 10);
+  const current = fixes.map(f => f.key);
+  const ticked = {}, closed = [];
+  // A key missing from fixes.json may only mean the audit couldn't measure it, so any inconclusive check
+  // stops all ticking. ponytail: all-or-nothing; a key → proving-checks mapping kept in the issue would
+  // let the measured keys tick.
+  const checks = auditChecks() ?? {};
+  const unsure = Object.keys(checks).filter(id => checks[id]?.state === 'inconclusive');
+  if (unsure.length) say(`could not measure ${unsure.join(', ')}: no tracked problem is ticked or closed this time.`);
+  mkdirSync(wd('issues'), { recursive: true });
+  for (const i of open) {
+    if (!keysOf(i.body).length) continue; // not a siteproof-tracked issue
+    if (unsure.length) {
+      if (openKeysOf(i.body).length) gh(['issue', 'comment', String(i.number), '--body', `siteproof re-audited the site on ${date} but could not measure \`${unsure.join('`, `')}\`, so no problem in this issue was ticked this time.`]);
+      continue;
+    }
+    const t = tickGone(i.body, current, { date });
+    if (t.ticked.length) {
+      ticked[i.number] = t.ticked;
+      const file = wd('issues', `issue-${i.number}.md`);
+      writeFileSync(file, t.body);
+      gh(['issue', 'edit', String(i.number), '--body-file', file, ...(/^\[siteproof\] Deferred fixes\b/.test(i.title ?? '') ? ['--title', t.title] : [])]);
+    }
+    if (openKeysOf(t.body).length) continue;
+    const all = keysOf(i.body);
+    gh(['issue', 'comment', String(i.number), '--body', `siteproof re-audited the site on ${date} and no longer finds any of the problems in this issue (\`${all.join(', ')}\`). Closing.`]);
     gh(['issue', 'close', String(i.number), '--reason', 'completed']);
+    closed.push(i.number);
   }
-  console.log(JSON.stringify({ matched: Object.fromEntries(fixes.filter(f => f.issue).map(f => [f.key, f.issue])), closedStale: stale.map(i => i.number) }, null, 2));
+  console.log(JSON.stringify({ matched: Object.fromEntries(fixes.filter(f => f.issue).map(f => [f.key, f.issue])), ticked, closedStale: closed, ...(unsure.length ? { tickingSkipped: { inconclusive: unsure } } : {}) }, null, 2));
 } else if (cmd === 'issues') {
   const run = readJson(wd('run.json'));
   const fixes = loadFixes();
@@ -78,7 +103,8 @@ if (cmd === 'keys') {
   writeJson(wd('run.json'), run);
   // `covered` is deliberately absent: another Fix already made that change, so there is nothing to track.
   const deferred = fixes.filter(f => f.content || ['deferred', 'failed-proof', 'broke-build', 'changes-ui'].includes(run.fixes[f.key]?.status));
-  const existing = blocker ? {} : openIssueKeys(listSiteproofIssues('open'));
+  const open = blocker ? [] : listSiteproofIssues('open');
+  const existing = openIssueKeys(open);
   const filed = {};
   mkdirSync(wd('issues'), { recursive: true });
   if (deferred.length === 0) {
@@ -90,8 +116,13 @@ if (cmd === 'keys') {
   }
 
   if (!blocker) ensureLabels(['siteproof', 'seo', 'geo', 'speed', 'deferred', 'failed-proof', 'broke-build', 'changes-ui', 'content']);
+  // One open checklist issue tracks every Deferred Fix. A problem an older per-Fix issue already tracks
+  // stays there, so no problem is tracked twice.
+  const target = blocker ? null : checklistIssue(open, deferred.map(f => f.key));
+  const elsewhere = deferred.filter(f => existing[f.key] && existing[f.key] !== target?.number);
+  for (const f of elsewhere) filed[f.key] = existing[f.key];
   const items = [];
-  for (const f of deferred) {
+  for (const f of deferred.filter(f => !elsewhere.includes(f))) {
     const o = run.fixes[f.key] ?? {};
     const imgFiles = Object.values(o.images ?? {}).flatMap(im => [im.before, im.after, im.diff]).filter(p => p && existsSync(p));
     const urls = publishImages(imgFiles, `${run.date}/${f.key.replace(/[^a-z0-9.-]+/gi, '_')}`, wd('issues'));
@@ -101,26 +132,26 @@ if (cmd === 'keys') {
       outcome: { reason: f.content ? 'content' : o.status, detail: o.detail, numbers: o.numbers, log: o.log, images },
     });
   }
-  const issue = combinedIssueFor(items, { date: run.date });
   const file = wd('issues', 'deferred-fixes.md');
-  writeFileSync(file, `# ${issue.title}\n\nlabels: ${issue.labels.join(', ')}\n\n${issue.body}\n`);
-  if (blocker) {
-    for (const f of deferred) filed[f.key] = null;
-    run.filed = filed;
-    writeJson(wd('run.json'), run);
-    say(`GitHub skipped (${blocker}): 1 issue body written to ${file}`);
-    console.log(JSON.stringify({ filed, dryRun: !!blocker }, null, 2));
-    process.exit(0);
-  }
-  const existingNumbers = [...new Set(deferred.map(f => existing[f.key]).filter(Boolean))];
-  let issueNumber = existingNumbers[0];
-  if (issueNumber) {
-    gh(['issue', 'comment', String(issueNumber), '--body', `siteproof run ${run.date}: updated deferred fixes (${items.length} problems).\n\n${issue.body}`]);
-    for (const f of deferred) filed[f.key] = issueNumber;
-  } else {
-    const url = gh(['issue', 'create', '--title', issue.title, '--body-file', file, ...issue.labels.flatMap(l => ['--label', l])]).trim();
-    issueNumber = Number(url.match(/(\d+)\s*$/)?.[1]);
-    for (const f of deferred) filed[f.key] = issueNumber;
+  if (items.length) {
+    // An update rewrites the whole body: the keys in it are what dedup and ticking read, so a problem
+    // mentioned only in a comment would be invisible to every later run.
+    const issue = target ? mergeIssue(target.body, items, { date: run.date }) : combinedIssueFor(items, { date: run.date });
+    writeFileSync(file, `# ${issue.title}\n\nlabels: ${issue.labels.join(', ')}\n\n${issue.body}\n`);
+    if (blocker) {
+      for (const { fix } of items) filed[fix.key] = null;
+      say(`GitHub skipped (${blocker}): 1 issue body written to ${file}`);
+    } else if (target) {
+      writeFileSync(file, issue.body);
+      gh(['issue', 'edit', String(target.number), '--title', issue.title, '--body-file', file, '--add-label', issue.labels.join(',')]);
+      gh(['issue', 'comment', String(target.number), '--body', `siteproof run ${run.date} updated this checklist: ${issue.added.length} new, ${issue.updated.length} updated, ${openKeysOf(issue.body).length} open in total.`]);
+      for (const { fix } of items) filed[fix.key] = target.number;
+    } else {
+      writeFileSync(file, issue.body);
+      const url = gh(['issue', 'create', '--title', issue.title, '--body-file', file, ...issue.labels.flatMap(l => ['--label', l])]).trim();
+      const n = Number(url.match(/(\d+)\s*$/)?.[1]);
+      for (const { fix } of items) filed[fix.key] = n;
+    }
   }
   run.filed = filed;
   writeJson(wd('run.json'), run);

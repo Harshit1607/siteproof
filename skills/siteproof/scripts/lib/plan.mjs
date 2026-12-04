@@ -47,7 +47,7 @@ function prodTable(prod) {
  * fixes: all Fixes (content suggestions included). Returns the Plan markdown with
  * appliable Fixes ranked and ticked, and content Fixes listed without checkboxes.
  */
-export function renderPlan({ url, date, prod, fixes, failingChecks = [] }) {
+export function renderPlan({ url, date, prod, fixes, failingChecks = [], unmeasuredChecks = {} }) {
   const errs = fixes.flatMap(validateFix);
   if (errs.length) throw new Error('invalid fixes:\n' + errs.join('\n'));
   const keys = fixes.map(f => f.key);
@@ -65,6 +65,8 @@ export function renderPlan({ url, date, prod, fixes, failingChecks = [] }) {
     `## Content suggestions (not applied, filed as \`content\` issues)`, '',
     ...(content.length ? content.map(f => `- **${f.area}** ${f.title} — _${f.why}_ · \`${f.key}\`${f.issue ? ` · matches open issue #${f.issue}` : ''}`) : ['_None._']), '',
     ...(failingChecks.length ? ['## Failing checks at audit', '', failingChecks.map(c => `\`${c}\``).join(', '), ''] : []),
+    // Couldn't measure is not a pass: say so, so nobody reads the missing failures as a clean bill of health.
+    ...(Object.keys(unmeasuredChecks).length ? ['## Checks siteproof could not measure', '', ...Object.entries(unmeasuredChecks).map(([c, why]) => `- \`${c}\`: ${why}`), ''] : []),
   ].join('\n');
 }
 

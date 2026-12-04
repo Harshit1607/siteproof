@@ -7,7 +7,7 @@ An agent skill (plus a plugin for agents that support plugins) that audits a **N
 | Workflow | Ask for it | What it does |
 |---|---|---|
 | **audit** | `/siteproof:audit <prod url>`, or "siteproof audit https://…" | Read-only. Runs the SEO, GEO and speed auditors and writes a ranked, all-ticked Plan to `siteproof/plan.md`. |
-| **fix** | `/siteproof:fix`, or "siteproof fix" | Applies the ticked Fixes on `siteproof/<date>`, one commit each, proves each against a Baseline of unmodified main, opens one PR, and files every Deferred Fix in a single issue. |
+| **fix** | `/siteproof:fix`, or "siteproof fix" | Applies the ticked Fixes on `siteproof/<date>`, one commit each, proves each against a Baseline of unmodified main, opens one PR, and keeps every Deferred Fix in a single checklist issue. |
 
 The slash commands exist where the agent has plugin commands (Claude Code, Copilot, omp). Everywhere else, ask in plain words or invoke the `siteproof` skill.
 
@@ -36,13 +36,16 @@ Needs Node 20+, npm, git, and Chrome/Chromium (Lighthouse uses installed Chrome,
 
 - **Baseline:** the project's own local preview of unmodified main (OpenNext projects: `opennextjs-cloudflare preview`, the local Workers runtime, no Cloudflare credentials). Lighthouse ×3 mobile + desktop (median; bytes from one run), all checks, screenshots. Every Proof compares against this, on the same machine.
 - **Speed Fixes** are applied one at a time and measured cumulatively. Kept only if the Target Metric improves on mobile by ≥ max(10%, floor, run-to-run spread) — floors LCP 100ms, TBT 50ms, CLS 0.02, bytes 10KB; the spread is the widest range of the two steps' own runs, so machine jitter never counts as proof — and no other metric on either device gets worse by the same margin. Otherwise undone (`failed-proof`).
-- **SEO/GEO Fixes** are proven together: each Fix's check IDs must flip fail → pass, and no passing check may start failing (the culprit is found by bisecting and undone). Pre-existing failures nobody picked are ignored and listed in the PR.
+- **SEO/GEO Fixes** are proven together, on the same pages the Baseline checked (a Fix that makes new pages discoverable, like a sitemap, is never judged on pages the Baseline didn't see): each Fix's check IDs must flip fail → pass, and no passing check may start failing (the culprit is found by bisecting and undone). Pre-existing failures nobody picked are ignored and listed in the PR.
+- **Couldn't measure is not a pass.** A check that couldn't look (a page that timed out, a bot wall answering 403/429/503, a crash) is `inconclusive`, with the reason. It's retried once during Proof; it never proves a Fix and never blames one. An audit whose homepage doesn't answer 200 fails loudly instead of reporting a clean site.
 - **UI check:** homepage, one page per route type and every page a Fix touched, at 390px and 1440px, animations off, fonts/images loaded, `hideSelectors` hidden. More than 0.5% of pixels different → bisect to the Fix, undo it (`changes-ui`, with before/after/diff images), ship the rest.
-- **Build check** after every Fix (siteproof's rules on the commit, then build + lint + typecheck when present): one repair attempt, then undo (`broke-build`, with the log). Lint/TS config is never loosened (see Safety).
+- **Build check** after every Fix (siteproof's rules on the commit, then build + lint + typecheck when present): one repair attempt, then undo (`broke-build`, with the log). Lint/TS config is never loosened (see Safety). A Fix must be exactly one commit holding only what the fixer changed: build output, caches, logs and browser profiles are refused.
 
 All thresholds live in [`skills/siteproof/scripts/lib/decide.mjs`](skills/siteproof/scripts/lib/decide.mjs).
 
 ## Checks
+
+Each check reports `pass`, `fail` or `inconclusive` (siteproof couldn't measure it, with the reason; never counted as a pass).
 
 | ID | Area | Passes when |
 |---|---|---|
@@ -83,7 +86,9 @@ Defaults: `preview` script if present (else `start`), port 8787 when it runs Ope
 
 - The audit never edits the project; `siteproof/` is ignored through `.git/info/exclude`, so the tree stays clean.
 - The fix refuses to start on a dirty tree and never stashes; old siteproof branches/PRs are warned about, never deleted.
-- Only the fixer role edits project files. siteproof's own scripts never deploy and never force-push; `ship.mjs pr` pushes its branch once, normally.
+- Only the fixer role edits project files, and it stages them by path (never `git add -A`). siteproof's own scripts never deploy and never force-push; `ship.mjs pr` pushes its branch once, normally.
+- Deferred Fixes live in one checklist issue that siteproof rewrites on every run. A PR refers to it (`Refs #N`) and never closes it; the next audit ticks the problems prod no longer shows, and the issue closes once every box is ticked.
+- Local previews are recorded in `siteproof/preview.pid`. A step that gets interrupted stops its preview; one killed outright leaves the record, and the next step stops that preview before starting its own.
 - **In every agent:** `proof.mjs build` checks each Fix commit before building it. A commit that touches `.env*` or lint/TypeScript config, or adds `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error`/`eslint-disable`/`ignoreBuildErrors`/`ignoreDuringBuilds`, fails the build step and gets one repair before it's undone.
 - **Where the agent has hooks,** tool calls are also blocked before they run: `.env*` edits and writes, `wrangler deploy`/deploy scripts and force pushes always, lint/TS config edits and suppressions during a fix run. Claude Code, Codex and Copilot run [`hooks/guard.mjs`](hooks/guard.mjs); omp and pi load [`extensions/siteproof.ts`](extensions/siteproof.ts). Both use the rules in [`skills/siteproof/scripts/lib/rules.mjs`](skills/siteproof/scripts/lib/rules.mjs), the same ones the build step applies.
 
@@ -93,7 +98,8 @@ Defaults: `preview` script if present (else `start`), port 8787 when it runs Ope
 npm run setup            # link the skill's dependencies (Lighthouse, Playwright + Chromium) from the shared cache
 npm test                 # pure decision logic, Plan, issues, PR body, routes, rules and hooks, setup
 npm run fixture          # install + build the fixture Next.js site (test/fixture-site)
-npm run test:int         # checks, measure and screenshots against the fixture on the local Workers runtime
+npm run test:int         # checks, measure and screenshots against the fixture on the local Workers runtime, plus a
+                         # ~30s pipeline run on a tiny static site and capture/check robustness (those two need no fixture)
 npm run test:e2e         # the whole fix flow on a git copy of the fixture, fixer simulated (~30 min)
 ```
 

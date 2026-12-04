@@ -77,6 +77,20 @@ export function parsePatch(text) {
   return [...files.values()].map(f => ({ path: f.path, added: f.added.join('\n'), removed: f.removed.join('\n') }));
 }
 
+// Files no Fix needs, whoever created them: build output and caches, browser profiles (chrome-launcher on
+// WSL names its profile dir after a Windows path, backslashes and all), logs, editor and OS litter, and
+// siteproof's own working folder. `git add -A` sweeps these into a commit; `proof.mjs build` refuses them.
+const JUNK = [
+  /(^|\/)(node_modules|\.next|\.open-next|\.wrangler|\.vercel|\.netlify|\.turbo|\.cache|\.parcel-cache|\.lighthouseci|playwright-report|test-results)\//i,
+  /^(siteproof|out|coverage)\//,
+  /\\/,
+  /(^|\/)lighthouse\.\d+(\/|$)/i,
+  /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini|npm-debug\.log.*|\.eslintcache)$/i,
+  /\.(log|swp|swo|tmp|heapsnapshot|cpuprofile|tsbuildinfo)$/i,
+  /~$/,
+];
+export const junkPath = (path) => JUNK.some(re => re.test(path));
+
 /** Rule breaks in one Fix commit's diff (`git show --format= --unified=0 <sha>`). Empty when clean. */
 export function diffViolations(diffText) {
   const out = [];

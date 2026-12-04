@@ -90,8 +90,8 @@ The promise: *fixes that are proven to work and proven not to break the UI.*
 55. As a site owner, I want content suggestions filed as issues, so that a writer can act on them.
 56. As a site owner, I want a single issue for all Deferred Fixes, labelled with siteproof, their Areas and reasons, so that the backlog is consolidated.
 57. As a site owner, I want re-running the audit not to create duplicate issues, so that the backlog stays clean.
-58. As a site owner, I want picking a previously deferred Fix to close its issue when the PR merges, so that the backlog updates itself.
-59. As a site owner, I want open siteproof issues whose problem no longer exists to get a comment and be closed on the next audit, so that the backlog doesn't go stale.
+58. As a site owner, I want picking a previously deferred Fix to link its issue in the PR without closing it (the issue tracks other problems too), so that the backlog updates itself without losing anything.
+59. As a site owner, I want each problem the next audit no longer finds to be ticked in the issue, and the issue closed once every box is ticked, so that the backlog doesn't go stale.
 
 ### Plugin and credits
 
@@ -117,7 +117,7 @@ The promise: *fixes that are proven to work and proven not to break the UI.*
 - **Git rules:** a dirty tree aborts; the branch is `siteproof/<YYYY-MM-DD>` off freshly pulled main; existing siteproof branches/PRs trigger a warning only.
 - **Hooks:** block edits to `.env*`, `wrangler deploy`, and `git push --force`.
   - **Output:** one PR via `gh`. Deferred Fixes via `gh` in a single issue containing every problem, labelled `siteproof` + Area + reason (`deferred`, `failed-proof`, `broke-build`, `changes-ui`, `content`), with Fix keys embedded as HTML comments.
-- **Re-audit is the source of truth:** issues are memory only. Picking a matching Plan row links "Closes #N" in the PR; issues whose Finding has disappeared are commented on and closed.
+- **Re-audit is the source of truth:** issues are memory only. Picking a matching Plan row links the issue in the PR (`Refs #N`, never `Closes`: the issue tracks other problems too); on each audit, problems whose Finding has disappeared are ticked, and an issue is closed once every box is ticked.
 - **Build order:** (1) skeleton + measure + audit → Plan; (2) fixer + skills + checks + fix loop with build check; (3) proof: Baseline, Speed verdicts, check flips, screenshots, auto-undo; (4) PR body + issues + dedup/close; (5) run on a real production site for the demo.
 
 ## Testing Decisions

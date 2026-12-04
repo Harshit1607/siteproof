@@ -25,6 +25,8 @@ Before this: SKILL.md §1–2 (find `SKILL_DIR`, run setup). Below, `S` means `<
    - GEO auditor (`roles/geo-auditor.md`)
    - Speed auditor (`roles/speed-auditor.md`): takes a few minutes (Lighthouse on prod)
 
+   If an auditor reports that the checks exited 2 (the homepage didn't answer 200: usually a WAF or bot challenge), tell the user siteproof couldn't measure the site and why, and stop: an audit of a challenge page is no audit.
+
    Each returns a JSON array of Findings (schema: `<SKILL_DIR>/schema/finding.schema.json`). Save each array verbatim to `siteproof/audit/seo-findings.json`, `geo-findings.json`, `speed-findings.json`.
 
 3. **Plan.** Run the planner role (`roles/planner.md`) with:
@@ -38,7 +40,7 @@ Before this: SKILL.md §1–2 (find `SKILL_DIR`, run setup). Below, `S` means `<
    ```
    It returns a JSON array of Fixes. Save it to `siteproof/fixes.json`, then run `node "S/plan.mjs" validate`. If it reports errors, send them back to the planner (a follow-up, SKILL.md §3) and save its corrected array; repeat until it validates.
 
-4. **Link to earlier deferred work.** Run `node "S/ship.mjs" sync`. It marks Fixes that match an open siteproof issue and comments on + closes open siteproof issues whose problem is gone. (Skipped automatically without a GitHub remote.)
+4. **Link to earlier deferred work.** Run `node "S/ship.mjs" sync`. It marks Fixes that match an open problem in a siteproof issue, ticks each tracked problem this audit no longer finds, and closes an issue once every box in it is ticked. If any check was inconclusive this audit, it ticks and closes nothing and says so on each open issue. (Skipped automatically without a GitHub remote.)
 
 5. **Write the Plan.** Run `node "S/plan.mjs" render --url "<the url>"`. Read `siteproof/plan.md`.
 

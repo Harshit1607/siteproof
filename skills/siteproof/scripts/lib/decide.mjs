@@ -71,24 +71,50 @@ export function fmt(metric, v) {
   return `${Math.round(v)}ms`;
 }
 
-const passed = (r) => (typeof r === 'object' && r !== null ? r.pass : r);
+/**
+ * A check result's state: 'pass', 'fail' or 'inconclusive' (siteproof couldn't measure it). Results from
+ * before the state existed only carry `pass` (or are a bare boolean). Undefined when there's no result.
+ * Inconclusive never counts as a pass, and never as a failure either: nothing is known.
+ */
+export function stateOf(r) {
+  if (r === undefined || r === null) return undefined;
+  if (typeof r !== 'object') return r ? 'pass' : 'fail';
+  return r.state ?? (r.pass ? 'pass' : 'fail');
+}
+const is = (r, s) => stateOf(r) === s;
 
 /**
- * before/after: { [checkId]: {pass} | boolean }. fixes: [{key, checkIds}].
+ * before/after: { [checkId]: {state, pass} | boolean }. fixes: [{key, checkIds}].
  * Per fix: proven if all its checks now pass and at least one flipped fail→pass.
  * Regressions: checks that passed before and fail now (blame is found by bisect).
- * Unpicked: checks failing before and after that no fix claims (ignored for proof).
+ * Inconclusive: checks that couldn't be measured after (retry them; they are neither proof nor regression).
+ * Per fix, `inconclusive` lists its checks that couldn't be measured after, `unknownBefore` those the
+ * Baseline couldn't measure (no fail→pass flip can be shown for them).
+ * Unpicked: checks failing after that no fix claims (ignored for proof).
  */
 export function checkFlipVerdict(before, after, fixes) {
   const claimed = new Set(fixes.flatMap(f => f.checkIds));
-  const regressions = Object.keys(before).filter(id => passed(before[id]) && after[id] !== undefined && !passed(after[id]));
+  const regressions = Object.keys(before).filter(id => is(before[id], 'pass') && is(after[id], 'fail'));
   const results = fixes.map(f => {
-    const flipped = f.checkIds.filter(id => !passed(before[id]) && passed(after[id]));
-    const stillFailing = f.checkIds.filter(id => !passed(after[id]));
-    return { key: f.key, proven: flipped.length > 0 && stillFailing.length === 0, flipped, stillFailing };
+    const flipped = f.checkIds.filter(id => is(before[id], 'fail') && is(after[id], 'pass'));
+    const stillFailing = f.checkIds.filter(id => is(after[id], 'fail') || after[id] === undefined);
+    const inconclusive = f.checkIds.filter(id => is(after[id], 'inconclusive'));
+    const unknownBefore = f.checkIds.filter(id => is(before[id], 'inconclusive'));
+    const proven = flipped.length > 0 && f.checkIds.every(id => is(after[id], 'pass'));
+    return { key: f.key, proven, flipped, stillFailing, inconclusive, unknownBefore };
   });
-  const unpicked = Object.keys(after).filter(id => !passed(after[id]) && !claimed.has(id));
-  return { results, regressions, unpicked };
+  const unpicked = Object.keys(after).filter(id => is(after[id], 'fail') && !claimed.has(id));
+  const inconclusive = Object.keys(after).filter(id => is(after[id], 'inconclusive'));
+  return { results, regressions, unpicked, inconclusive };
+}
+
+/**
+ * One bisect step for checks that went pass → fail. A regressed check still unmeasurable at the step
+ * counts as bad: calling it good would move the blame to a later, innocent Fix.
+ */
+export function regressedAt(regressions, checks) {
+  const unmeasured = regressions.filter(id => is(checks[id], 'inconclusive'));
+  return { bad: unmeasured.length > 0 || regressions.some(id => is(checks[id], 'fail')), unmeasured };
 }
 
 export function uiVerdict(diffRatio, threshold = UI_THRESHOLD) {

@@ -39,7 +39,9 @@ test('PR body is a complete proof document', () => {
   assert.match(md, /Add sitemap \| unticked in the Plan \| #33/);
   assert.match(md, /Answer-first copy \| content change \(suggestion only\) \| #34/);
   assert.match(md, /Still failing \(not picked\)[\s\S]*`geo.robots-ai`[\s\S]*`seo.sitemap`: \/sitemap.xml HTTP 404 → #33/);
-  assert.match(md, /Closes #12/);
+  assert.match(md, /Refs #12: this PR ships `speed:hero-image`/);
+  // GitHub closes an issue on merge for close/fix/resolve + #N; the deferred-fix issue tracks other problems too.
+  assert.doesNotMatch(md, /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b:?\s+#\d/i);
   assert.equal(prTitle(run, fixes), 'siteproof: 2 proven SEO/GEO/speed fixes (2026-09-22)');
 });
 
@@ -48,4 +50,22 @@ test('a Fix another Fix already did is listed as covered, with no issue link', (
   const md = renderPrBody({ run: run2, fixes, prod: null, prodChecks: null, filed: {} });
   assert.match(md, /Titles on all routes \| already done by another Fix in this PR: the hero Fix added it \| – \|/);
   assert.ok(!/Titles on all routes.*not filed/.test(md));
+});
+
+test('several kept Fixes from one checklist issue get one Refs line, and none says Closes', () => {
+  const fx = fixes.map(f => (f.key === 'seo:titles' ? { ...f, issue: 12 } : f));
+  const md = renderPrBody({ run, fixes: fx, prod: null, prodChecks: null, filed: {} });
+  assert.equal(md.match(/Refs #12/g).length, 1);
+  assert.match(md, /ships `speed:hero-image`, `seo:titles` from it\. The next siteproof audit ticks those boxes/);
+  assert.doesNotMatch(md, /Closes/);
+});
+
+test('a check siteproof could not measure shows as ❔, never as passing or as still failing', () => {
+  const unsure = { state: 'inconclusive', pass: false, failures: [], inconclusive: 'could not check / (HTTP 403)' };
+  const run2 = { ...run, final: { ...run.final, checks: { ...run.final.checks, 'seo.sitemap': unsure } } };
+  const md = renderPrBody({ run: run2, fixes, prod: null, prodChecks: null, filed: {} });
+  assert.match(md, /Checks passing:\*\* Baseline 0\/3 → After 1\/3 \(1 could not be measured: `seo.sitemap`\)/);
+  assert.match(md, /\| `seo.sitemap` \| – \| ❌ \| ❔ \|/);
+  assert.match(md, /- `seo.sitemap`: could not check \/ \(HTTP 403\)/);
+  assert.doesNotMatch(md, /Still failing[\s\S]*`seo.sitemap`:/);
 });
