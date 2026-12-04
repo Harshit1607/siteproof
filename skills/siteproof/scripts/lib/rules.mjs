@@ -165,6 +165,10 @@ function programIndex(ws) {
 }
 
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'cmd']);
+// Programs judged above by what they run. Any other program may run its arguments (`doppler run …`, `ssh host …`,
+// `watch …`, `concurrently "…"`), so they are searched for a deploy or force push, unless it only prints or reads them.
+const DEPLOY_TOOLS = new Set(['wrangler', 'opennextjs-cloudflare', 'vercel', 'netlify', 'ntl', 'firebase', 'fly', 'flyctl', 'gcloud', 'amplify', 'railway']);
+const NO_EXEC = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'less', 'more', 'head', 'tail', 'ls', 'cd', 'mkdir', 'touch', 'rm', 'test', 'Write-Output', 'Write-Host', 'Select-String', 'Get-Content']);
 
 function simpleCommandReason(cmd) {
   const ws = words(cmd);
@@ -182,15 +186,14 @@ function programReason(ws, i) {
     const c = ws.findIndex((w, j) => j > i && /^(-[a-z]*c|-command|\/c|\/k)$/i.test(w));
     if (c > 0) return commandReason(ws.slice(c + 1).join(' '));
   }
-  // `doppler run -- wrangler deploy`, `op run -- npx vercel --prod`: a launcher running the command after `--`.
-  const sep = ws.indexOf('--', i + 1);
-  if (sep > 0) {
-    const rest = ws.slice(sep + 1);
-    const r = programReason(rest, programIndex(rest));
-    if (r) return r;
-  }
   // `pnpm wrangler deploy`, `yarn vercel --prod`: a package manager running a local bin.
   if (PACKAGE_MANAGERS.includes(t)) return programReason(ws, pmCommandIndex(ws, i));
+  if (t === 'git' || t === 'eval' || SHELLS.has(t) || DEPLOY_TOOLS.has(t) || NO_EXEC.has(t) || NO_EXEC.has(ws[i])) return null;
+  for (let j = i + 1; j < ws.length; j++) {
+    if (tool(ws[j]) === 'git' && forcePush(ws, j)) return REASONS.force;
+    if (deploy(ws, j)) return REASONS.deploy;
+    if (/\s/.test(ws[j])) { const r = commandReason(ws[j].replace(/^-[^=\s]*=/, '')); if (r) return r; }
+  }
   return null;
 }
 
