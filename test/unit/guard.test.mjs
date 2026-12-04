@@ -98,6 +98,7 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'node scripts/release.mjs -- wrangler deploy',
     'echo "$(wrangler deploy)"', 'git commit -m "$(wrangler deploy)"', 'node S/proof.mjs status --x "$(wrangler deploy)"',
     'node S/proof.mjs status "`wrangler deploy`"', 'vercel env pull "$(echo x; git push -f)"',
+    'cat <<EOF > notes.md\n$(wrangler deploy)\nEOF',
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'wrangler dev', 'wrangler versions list', 'npx opennextjs-cloudflare build', 'opennextjs-cloudflare preview', 'vercel dev', 'vercel env pull',
@@ -109,6 +110,17 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'npm view vercel version', "echo '$(wrangler deploy)'", 'echo "\\$(wrangler deploy)"',
     ...['a firebase deploy', 'a netlify deploy', 'a fly deploy', 'railway up', 'gcloud run deploy'].map(d => `node S/proof.mjs undo seo:x --reason cannot-apply --detail "needs ${d} to take effect"`), "sed -i 's/vercel deploy/x/' README.md", 'gh pr create --title "Speed: fix vercel analytics"', 'command -v vercel', 'yarn --version', 'timeout 60 wrangler dev',
   ]) assert.equal(decide(bash(c), false), null, c);
+});
+
+test('heredoc bodies are data: commit and PR messages may mention deploys', () => {
+  const body = "Document how to run wrangler deploy\nDon't git push --force; vercel deploy is the user's call\n";
+  for (const c of [
+    `git commit -m "$(cat <<'EOF'\n${body}EOF\n)"`,
+    `gh pr create --title x --body "$(cat <<'EOF'\n${body}EOF\n)"`,
+    `cat <<-"EOF" > notes.md\n${body}\tEOF`,
+    `cat <<EOF > notes.md\n${body}EOF`,
+  ]) assert.equal(decide(bash(c), false), null, c);
+  assert.ok(decide(bash(`git commit -m "$(cat <<'EOF'\nmsg\nEOF\n)" && wrangler deploy`), false), 'a command after the heredoc still counts');
 });
 
 test('.env writes from PowerShell and node are blocked', () => {

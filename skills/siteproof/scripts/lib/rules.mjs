@@ -30,11 +30,14 @@ export const REASONS = {
 
 /** Simple commands of a command line: split outside quotes at ; & && || | newlines, and the edges of
  * subshells and command substitutions ( ) ` so `(git push -f)` and `$(…)` are read too. Substitutions inside
- * double quotes run as well (`echo "$(wrangler deploy)"`), so they are read as commands of their own. */
+ * double quotes run as well (`echo "$(wrangler deploy)"`), so they are read as commands of their own. Heredoc
+ * bodies are stdin, not commands; only the substitutions of an unquoted one run. */
+const HEREDOC = /(<<[-~]?[ \t]*(['"]?)(\w+)\2[^\n]*\n)((?:[^\n]*\n)*?)[ \t]*\3[ \t]*(?=\n|$)/g;
 export function splitCommands(line) {
   const out = [];
   let cur = '', q = null;
-  const s = String(line ?? '');
+  const s = String(line ?? '').replace(HEREDOC, (_, head, quote, _d, body) =>
+    head + (quote ? '' : (body.match(/\$\([^)]*\)|`[^`]*`/g) ?? []).join('\n')));
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q === '"' && (c === '`' || c === '$' && s[i + 1] === '(')) {
