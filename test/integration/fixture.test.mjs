@@ -23,7 +23,8 @@ after(async () => { await preview?.stop(); });
 
 test('checks report every known fixture defect by check ID', { timeout: 300_000 }, async () => {
   const r = await runChecks(preview.url);
-  const failing = Object.keys(r.checks).filter(k => !r.checks[k].pass).sort();
+  assert.deepEqual(Object.keys(r.checks).filter(k => r.checks[k].state === 'inconclusive'), [], 'every check measured the local preview');
+  const failing = Object.keys(r.checks).filter(k => r.checks[k].state === 'fail').sort();
   assert.deepEqual(failing, [
     'geo.js-off-content', 'geo.llms-txt', 'geo.robots-ai',
     'seo.broken-links', 'seo.canonical', 'seo.description', 'seo.img-alt', 'seo.jsonld', 'seo.og', 'seo.sitemap', 'seo.title',
