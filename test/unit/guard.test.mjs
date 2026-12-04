@@ -99,7 +99,8 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'echo "$(wrangler deploy)"', 'git commit -m "$(wrangler deploy)"', 'node S/proof.mjs status --x "$(wrangler deploy)"',
     'node S/proof.mjs status "`wrangler deploy`"', 'vercel env pull "$(echo x; git push -f)"',
     'cat <<EOF > notes.md\n$(wrangler deploy)\nEOF', "bash <<'EOF'\nwrangler deploy\nEOF", 'sh <<EOF\ngit push --force origin main\nEOF',
-    "ssh host <<'EOF'\nnpx wrangler deploy\nEOF", "node <<'EOF'\nrequire('child_process').execSync('wrangler deploy')\nEOF",
+    "ssh host <<'EOF'\nnpx wrangler deploy\nEOF", "cat <<'EOF' | bash\nwrangler deploy\nEOF", 'cat <<EOF | ssh host\nwrangler deploy\nEOF',
+    'echo "wrangler deploy" | bash', 'echo "git push -f" | sh', "printf 'vercel --prod' | bash", '(echo "wrangler deploy") | bash', "node <<'EOF'\nrequire('child_process').execSync('wrangler deploy')\nEOF",
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'wrangler dev', 'wrangler versions list', 'npx opennextjs-cloudflare build', 'opennextjs-cloudflare preview', 'vercel dev', 'vercel env pull',
@@ -120,7 +121,8 @@ test('heredoc bodies are data: commit and PR messages may mention deploys', () =
     `gh pr create --title x --body "$(cat <<'EOF'\n${body}EOF\n)"`,
     `cat <<-"EOF" > notes.md\n${body}\tEOF`,
     `cat <<EOF > notes.md\n${body}EOF`,
-    `git commit -F - <<'EOF'\n${body}EOF`, `tee notes.md <<'EOF'\n${body}EOF`,
+    `git commit -F - <<'EOF'\n${body}EOF`, `cat <<'EOF' | tee notes.md > /dev/null\n${body}EOF`,
+    'echo "deploy with vercel --prod" | grep vercel', 'echo "wrangler deploy" > notes.md; bash setup.sh', 'echo "wrangler deploy" || bash', `tee notes.md <<'EOF'\n${body}EOF`,
   ]) assert.equal(decide(bash(c), false), null, c);
   assert.ok(decide(bash(`git commit -m "$(cat <<'EOF'\nmsg\nEOF\n)" && wrangler deploy`), false), 'a command after the heredoc still counts');
 });

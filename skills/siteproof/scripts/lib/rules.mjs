@@ -31,18 +31,23 @@ export const REASONS = {
 /** Simple commands of a command line: split outside quotes at ; & && || | newlines, and the edges of
  * subshells and command substitutions ( ) ` so `(git push -f)` and `$(…)` are read too. Substitutions inside
  * double quotes run as well (`echo "$(wrangler deploy)"`), so they are read as commands of their own. A heredoc
- * fed to a program that only reads it (`cat`, `git commit -F -`) is data, not commands; only the substitutions of
- * an unquoted one run. Fed to anything else (`bash`, `ssh host`, `node`), its lines are read as commands. */
-const HEREDOC = /(<<[-~]?[ \t]*(['"]?)(\w+)\2[^\n]*\n)((?:[^\n]*\n)*?)[ \t]*\3[ \t]*(?=\n|$)/g;
+ * that only programs reading it as data take in (`cat`, `git commit -F -`) is not commands; only the substitutions
+ * of an unquoted one run. Fed to anything else (`bash`, `ssh host`, `cat <<EOF | sh`), its lines are read as commands.
+ * Each command comes with `piped`: whether the previous one's output is its stdin. */
+const HEREDOC = /(<<[-~]?[ \t]*(['"]?)(\w+)\2([^\n]*)\n)((?:[^\n]*\n)*?)[ \t]*\3[ \t]*(?=\n|$)/g;
+const program = (command) => { const ws = words(command); return tool(ws[programIndex(ws)] ?? ''); };
+// Programs that take stdin as data, never as commands.
+const readsOnly = (t) => NO_EXEC.has(t) || t === 'git' || t === 'gh';
 export function splitCommands(line) {
   const out = [];
-  let cur = '', q = null;
-  const s = String(line ?? '').replace(HEREDOC, (all, head, quote, _d, body, at, text) => {
-    const ws = words(text.slice(0, at).split(/[;&|\n()`]/).pop());
-    const owner = tool(ws[programIndex(ws)] ?? '');
-    if (!NO_EXEC.has(owner) && owner !== 'git' && owner !== 'gh') return all;
+  let cur = '', q = null, piped = false;
+  const s = String(line ?? '').replace(HEREDOC, (all, head, quote, _d, rest, body, at, text) => {
+    const owner = program(text.slice(0, at).split(/[;&|\n()`]/).pop());
+    const after = rest.split(/[;&]|\|\|/)[0].split('|').slice(1).map(program);
+    if (![owner, ...after].every(readsOnly)) return all;
     return head + (quote ? '' : (body.match(/\$\([^)]*\)|`[^`]*`/g) ?? []).join('\n'));
   });
+  const push = () => { if (cur.trim()) { out.push({ cmd: cur.trim(), piped }); piped = false; } cur = ''; };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q === '"' && (c === '`' || c === '$' && s[i + 1] === '(')) {
@@ -60,10 +65,15 @@ export function splitCommands(line) {
     if (q) { cur += c; if (c === q) q = null; else if (c === '\\' && q === '"' && i + 1 < s.length) cur += s[++i]; continue; }
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
     if (c === '\\' && i + 1 < s.length) { cur += c + s[++i]; continue; }
-    if (';&|\n\r()`'.includes(c)) { if (cur.trim()) out.push(cur.trim()); cur = ''; continue; }
+    if (';&|\n\r()`'.includes(c)) {
+      push();
+      if (c === '|') piped = s[i + 1] !== '|' && s[i - 1] !== '|';
+      else if (';\n\r'.includes(c) || c === '&' && s[i - 1] !== '|') piped = false;
+      continue;
+    }
     cur += c;
   }
-  if (cur.trim()) out.push(cur.trim());
+  push();
   return out;
 }
 
@@ -225,10 +235,22 @@ function programReason(ws, i, strict = false) {
 export function commandReason(command, strict = false) {
   const c = String(command ?? '');
   if (ENV_WRITE.test(c)) return 'siteproof blocks writes to .env files (secrets).';
-  for (const part of splitCommands(c)) {
-    const ws = words(part);
+  let stages = [];
+  for (const { cmd, piped } of splitCommands(c)) {
+    const ws = words(cmd);
     const r = programReason(ws, programIndex(ws), strict);
     if (r) return r;
+    // `echo "wrangler deploy" | bash`: what earlier stages print is read as commands by an executing program.
+    const t = program(cmd);
+    if (piped && !readsOnly(t)) {
+      for (const stage of stages) {
+        const sw = words(stage), k = programIndex(sw);
+        if (!NO_EXEC.has(tool(sw[k] ?? ''))) continue;
+        const fed = commandReason(sw.slice(k + 1).filter(w => !w.startsWith('-')).join('\n'), !SHELLS.has(t));
+        if (fed) return fed;
+      }
+    }
+    stages = piped ? [...stages, cmd] : [cmd];
   }
   return null;
 }
