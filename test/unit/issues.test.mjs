@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { keyComment, keyOf, keysOf, openIssueKeys, staleIssues, issueFor, combinedIssueFor, coveredByOthers } from '../../skills/siteproof/scripts/lib/issues.mjs';
+import { keyComment, keyOf, keysOf, openIssueKeys, staleIssues, issueFor, combinedIssueFor, coveredByOthers, issueEntries, openKeysOf, mergeIssue, tickGone, checklistIssue, renderChecklist, CHECKLIST_MARK } from '../../skills/siteproof/scripts/lib/issues.mjs';
 
 const fix = { key: 'speed:hero-image', area: 'Speed', title: 'Hero image via next/image', why: 'LCP −2.1s', impact: 5, effort: 'S', confidence: 0.9, risk: 'low', targetMetric: 'LCP', checkIds: [] };
 
@@ -85,4 +85,65 @@ test('a dropped Fix whose checks all pass at the end is covered, not filed', () 
   const final = { 'seo.img-alt': { pass: true }, 'seo.sitemap': { pass: false }, 'geo.llms-txt': { pass: true }, 'seo.og': { pass: true } };
   assert.deepEqual(coveredByOthers(fixes, runFixes, final), { 'seo:img-alt': 'covered' });
   assert.deepEqual(coveredByOthers(fixes, runFixes, {}), {}, 'no final checks yet → nothing reclassified');
+});
+
+const F = (key, area, title = `Fix ${key}`) => ({ key, area, title, why: 'w', impact: 3, effort: 'S', confidence: 1, risk: 'low', checkIds: area === 'Speed' ? [] : ['c'] });
+const item = (key, area, reason = 'deferred', extra = {}) => ({ fix: F(key, area), outcome: { reason, ...extra } });
+
+test('checklist: every problem is a box carrying its key; ticked ones are no longer open', () => {
+  const { body } = combinedIssueFor([item('seo:title', 'SEO'), item('geo:llms-txt', 'GEO')]);
+  assert.ok(body.startsWith(CHECKLIST_MARK));
+  assert.match(body, /^- \[ \] \*\*SEO\*\* · Fix seo:title · `seo:title` <!-- siteproof:seo:title -->$/m);
+  const t = tickGone(body, ['geo:llms-txt'], { date: '2026-10-01' });
+  assert.deepEqual(t.ticked, ['seo:title']);
+  assert.match(t.body, /^- \[x\] .*`seo:title`.* no longer found by the siteproof audit of 2026-10-01$/m);
+  assert.deepEqual(keysOf(t.body), ['seo:title', 'geo:llms-txt'], 'ticked keys stay in the body');
+  assert.deepEqual(openKeysOf(t.body), ['geo:llms-txt']);
+  assert.match(t.title, /\(1 problem\)/);
+  assert.deepEqual(openIssueKeys([{ number: 5, body: t.body }]), { 'geo:llms-txt': 5 });
+  assert.deepEqual(staleIssues([{ number: 5, body: t.body }], ['geo:llms-txt']), []);
+  assert.deepEqual(staleIssues([{ number: 5, body: t.body }], []).map(i => i.number), [5]);
+  assert.equal(tickGone(t.body, ['geo:llms-txt']).body, t.body, 'nothing to tick: body untouched');
+});
+
+test('merge keeps every tracked problem, adds new ones and unticks a problem that came back', () => {
+  let body = combinedIssueFor([item('seo:title', 'SEO'), item('seo:og', 'SEO')], { date: '2026-09-22' }).body;
+  body = tickGone(body, ['seo:og']).body; // seo:title gone
+  const m = mergeIssue(body, [item('speed:fonts', 'Speed', 'failed-proof', { detail: 'LCP needed −400ms' }), item('seo:title', 'SEO')], { date: '2026-09-29' });
+  assert.deepEqual(m.added, ['speed:fonts']);
+  assert.deepEqual(m.updated, ['seo:title']);
+  assert.deepEqual(issueEntries(m.body).map(e => [e.key, e.done]), [['seo:title', false], ['seo:og', false], ['speed:fonts', false]]);
+  assert.match(m.body, /\*\*Result:\*\* LCP needed −400ms/);
+  assert.match(m.body, /### SEO: Fix seo:og/, 'details of problems not in this run are kept');
+  assert.deepEqual(m.labels, ['siteproof', 'speed', 'seo', 'failed-proof', 'deferred']);
+});
+
+test('bodies filed before the checklist are read as all-open and converted on the next write', () => {
+  const legacy = `The following 2 problems were deferred:\n\n${keyComment('seo:title')}\n\n### SEO: Titles\n\n**Why:** w\n\n---\n\n${keyComment('geo:llms-txt')}\n\n### GEO: llms.txt\n\n**Why:** w\n\n_Filed by siteproof. Run the siteproof audit again._`;
+  assert.deepEqual(issueEntries(legacy).map(e => [e.key, e.done, e.label]), [['seo:title', false, '**SEO** · Titles · `seo:title`'], ['geo:llms-txt', false, '**GEO** · llms.txt · `geo:llms-txt`']]);
+  const t = tickGone(legacy, ['geo:llms-txt']);
+  assert.deepEqual(t.ticked, ['seo:title']);
+  assert.match(t.body, /### GEO: llms\.txt/);
+  assert.equal((t.body.match(/_Filed by siteproof/g) ?? []).length, 1, 'old footer not carried into a section');
+  const single = issueFor(fix, { reason: 'failed-proof' }).body; // one issue per Fix, from even earlier
+  assert.deepEqual(issueEntries(single).map(e => [e.key, e.label]), [['speed:hero-image', '**Speed** · Hero image via next/image · `speed:hero-image`']]);
+});
+
+test('the checklist issue to update: the open one tracking these keys, else the oldest open one', () => {
+  const list = (number, keys, extra = {}) => ({ number, state: 'OPEN', title: `[siteproof] Deferred fixes (${keys.length} problems)`, body: combinedIssueFor(keys.map(k => item(k, 'SEO'))).body, ...extra });
+  const issues = [list(9, ['seo:og']), list(4, ['seo:title']), list(2, ['seo:x'], { state: 'CLOSED' }), { number: 1, state: 'OPEN', title: 'per-Fix', body: keyComment('seo:og') }];
+  assert.equal(checklistIssue(issues, ['seo:og']).number, 9);
+  assert.equal(checklistIssue(issues, ['seo:new']).number, 4);
+  assert.equal(checklistIssue([issues[3]], ['seo:og']), null, 'a per-Fix issue is not the checklist');
+});
+
+test('a checklist that outgrows GitHub\'s body limit sheds build logs first, never boxes', () => {
+  const big = Array.from({ length: 12 }, (_, i) => item(`speed:fix-${i}`, 'Speed', 'broke-build', { log: 'x'.repeat(6000) }));
+  const { body } = combinedIssueFor(big);
+  assert.ok(body.length <= 60000, String(body.length));
+  assert.equal(openKeysOf(body).length, 12);
+  assert.match(body, /build log trimmed/);
+  const small = renderChecklist(issueEntries(body), 3000).body;
+  assert.ok(small.length <= 3000 + 1500, String(small.length));
+  assert.equal(openKeysOf(small).length, 12);
 });

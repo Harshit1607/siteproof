@@ -61,3 +61,11 @@ test('commit gate: a Fix commit may not touch .env or lint/TS config, or add sup
   assert.equal(diffViolations(`diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+KEY=1`).length, 1);
   assert.deepEqual(diffViolations(diff('app/a.tsx', '--- not a header, a removed line starting with --')), [], 'hunk lines are never read as file headers');
 });
+
+test('junk paths: build output, caches, browser profiles, logs and editor files, but not source', async () => {
+  const { junkPath } = await import('../../skills/siteproof/scripts/lib/rules.mjs');
+  for (const p of ['C:\\Users\\dev\\AppData\\Local\\lighthouse.78366149/Default/History', 'lighthouse.123/Default/Cache', '.wrangler/state/v3/x.sqlite',
+    '.next/server/app.js', 'node_modules/x/index.js', 'apps/web/.open-next/worker.js', 'out/index.html', 'siteproof/run.json', 'npm-debug.log',
+    'app/.page.tsx.swp', 'app/page.tsx~', '.DS_Store', 'tsconfig.tsbuildinfo', 'test-results/x.png']) assert.ok(junkPath(p), p);
+  for (const p of ['app/page.tsx', 'app/out/page.tsx', 'public/robots.txt', 'public/llms.txt', 'app/sitemap.ts', 'components/Header.tsx', 'next.config.mjs', 'public/hero.avif']) assert.ok(!junkPath(p), p);
+});

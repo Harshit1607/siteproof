@@ -11,6 +11,7 @@ The orchestrator gives you `SKILL`, `SCRIPTS`, `URL`, `PROJECT`, `OUT` (absolute
 1. Run the checks:
    `node "<SCRIPTS>/checks/run.mjs" "<URL>" --area seo --out "<OUT>/checks-seo.json"`
    Check IDs: `seo.title`, `seo.description`, `seo.canonical`, `seo.og`, `seo.sitemap`, `seo.jsonld`, `seo.broken-links`, `seo.img-alt`.
+   Each check has a `state`: `pass`, `fail`, or `inconclusive` (siteproof couldn't measure it; `inconclusive` says why). An inconclusive check is not a pass and not a Finding by itself: report what it couldn't reach only if the source shows a real cause. If the command exits 2, the homepage didn't answer 200 (usually a WAF or bot challenge): return `[]` and say so in one line instead of auditing a challenge page.
 2. For each failing check, find the cause in the Next.js source under `PROJECT` (Read/Grep/Glob): which route files lack a `metadata` export or `generateMetadata`, whether `metadataBase` is set in the root layout, whether `app/sitemap.ts` / `app/robots.ts` exist, where the invalid JSON-LD is emitted, which component renders the `<img>` without `alt`, where the broken link lives.
 3. Note SEO problems the checks can't see but the code shows (e.g. `title.template` missing, duplicate titles across routes, a catch-all route returning 200 for anything). Only report what you can point to.
 

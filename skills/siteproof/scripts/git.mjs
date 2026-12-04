@@ -46,8 +46,10 @@ if (cmd === 'preflight') {
   for (let i = 2; git(['rev-parse', '--verify', '--quiet', branch]).code === 0; i++) branch = `siteproof/${date}-${i}`;
   if (git(['checkout', '-q', '-b', branch]).code !== 0) fail(`Could not create branch ${branch}.`);
 
+  const baseSha = git(['rev-parse', 'HEAD']).stdout.trim();
   const run = {
-    date, branch, baseBranch: base, base: git(['rev-parse', 'HEAD']).stdout.trim(),
+    // lastHead: where the next Fix's single commit must start (moved by proof.mjs build and undo).
+    date, branch, baseBranch: base, base: baseSha, lastHead: baseSha,
     auditUrl: readJson(wd('audit', 'meta.json'), {}).url ?? null,
     startedAt: new Date().toISOString(), fixes: {},
   };

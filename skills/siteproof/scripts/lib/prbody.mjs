@@ -1,5 +1,5 @@
 // Pure: the PR body is the proof document a reviewer can trust without checking out the branch.
-import { fmt } from './decide.mjs';
+import { fmt, stateOf } from './decide.mjs';
 
 const REASON_LABEL = {
   'deferred': 'unticked in the Plan',
@@ -49,11 +49,20 @@ export function renderPrBody({ run, fixes, prod, prodChecks, filed = {}, shots =
   L.push('');
   const bc = run.baseline?.checks ?? {}, ac = run.final?.checks ?? {};
   const ids = Object.keys(bc);
-  const pass = (c) => (c === undefined ? '–' : c.pass ? '✅' : '❌');
-  const count = (cs) => `${ids.filter(i => cs[i]?.pass).length}/${ids.length}`;
-  L.push(`**Checks passing:** Baseline ${count(bc)} → After ${count(ac)}`, '');
+  // ❔ = siteproof couldn't measure it (never counted as passing).
+  const pass = (c) => ({ pass: '✅', fail: '❌', inconclusive: '❔' })[stateOf(c)] ?? '–';
+  const count = (cs) => `${ids.filter(i => stateOf(cs[i]) === 'pass').length}/${ids.length}`;
+  const unsure = ids.filter(i => stateOf(ac[i]) === 'inconclusive');
+  L.push(`**Checks passing:** Baseline ${count(bc)} → After ${count(ac)}${unsure.length ? ` (${unsure.length} could not be measured: ${unsure.map(i => `\`${i}\``).join(', ')})` : ''}`, '');
   L.push('<details><summary>All checks</summary>', '', '| Check | Prod at audit | Baseline | After |', '|---|---|---|---|');
   for (const id of ids) L.push(`| \`${id}\` | ${pass(prodChecks?.[id])} | ${pass(bc[id])} | ${pass(ac[id])} |`);
+  if (ids.some(i => [prodChecks?.[i], bc[i], ac[i]].some(c => stateOf(c) === 'inconclusive'))) {
+    L.push('', '❔ siteproof could not measure the check (page didn\'t load, bot wall, timeout):');
+    for (const id of ids) {
+      const c = [ac[id], bc[id], prodChecks?.[id]].find(x => stateOf(x) === 'inconclusive');
+      if (c) L.push(`- \`${id}\`: ${c.inconclusive ?? 'no reason recorded'}`);
+    }
+  }
   L.push('', '</details>', '');
 
   L.push('## UI unchanged', '');
@@ -84,7 +93,7 @@ export function renderPrBody({ run, fixes, prod, prodChecks, filed = {}, shots =
 
   // Checks still failing that no kept Fix was meant to flip: known, visible, not blocking.
   const claimedByKept = new Set(kept.flatMap(f => f.checkIds));
-  const still = Object.keys(ac).filter(id => !ac[id].pass && !claimedByKept.has(id));
+  const still = Object.keys(ac).filter(id => stateOf(ac[id]) === 'fail' && !claimedByKept.has(id));
   L.push('## Still failing (not picked)', '');
   if (still.length) {
     for (const id of still) {
@@ -94,8 +103,16 @@ export function renderPrBody({ run, fixes, prod, prodChecks, filed = {}, shots =
   } else L.push('_None._');
   L.push('');
 
-  const closes = [...new Set(kept.filter(f => f.issue).map(f => `Closes #${f.issue}`))];
-  if (closes.length) L.push(...closes, '');
+  // Never `Closes #N`: the deferred-fix issue tracks other problems too. The next audit ticks these.
+  const refs = new Map();
+  for (const f of kept.filter(f => f.issue)) refs.set(f.issue, [...(refs.get(f.issue) ?? []), f.key]);
+  if (refs.size) {
+    L.push('## Deferred-fix checklist', '');
+    for (const [n, keys] of refs) {
+      L.push(`- Refs #${n}: this PR ships ${keys.map(k => `\`${k}\``).join(', ')} from it. The next siteproof audit ticks ${keys.length === 1 ? 'that box' : 'those boxes'} once prod no longer shows the problem; the issue stays open for everything else in it.`);
+    }
+    L.push('');
+  }
 
   L.push('---', '🤖 Generated with siteproof · proof data in `siteproof/` (git-ignored)');
   return L.join('\n');

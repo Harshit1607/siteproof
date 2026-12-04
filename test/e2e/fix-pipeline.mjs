@@ -31,9 +31,12 @@ const node = (script, ...args) => {
 const nodeOk = (...a) => { const r = node(...a); if (r.code !== 0) throw new Error(`${a.join(' ')} exited ${r.code}\n${r.out}`); return r.out; };
 const git = (...args) => sh('git', args).stdout.trim();
 const read = (f) => readFileSync(join(work, f), 'utf8');
-const write = (f, s) => { mkdirSync(dirname(join(work, f)), { recursive: true }); writeFileSync(join(work, f), s); };
+// Like the real fixer: stage exactly the files the Fix wrote, by path (never `git add -A`).
+const touched = new Set();
+const write = (f, s) => { mkdirSync(dirname(join(work, f)), { recursive: true }); writeFileSync(join(work, f), s); touched.add(f); };
 const edit = (f, from, to) => { const s = read(f); assert.ok(s.includes(from), `${f} lacks ${from}`); write(f, s.replace(from, to)); };
-const commit = (key, title) => { git('add', '-A'); git('commit', '-q', '-m', title, '-m', `Siteproof-Fix: ${key}`); };
+const stage = () => { git('add', '--', ...touched); touched.clear(); };
+const commit = (key, title) => { stage(); git('commit', '-q', '-m', title, '-m', `Siteproof-Fix: ${key}`); };
 
 // --- a git copy of the fixture, with a good llms.txt on main so a regression has something to break ---
 log('Copy fixture to', work);
@@ -98,6 +101,7 @@ const sharp = createRequire(join(work, 'package.json'))('sharp');
 const fixer = {
   'speed:hero-image': async () => {
     await sharp(join(work, 'public/hero.png')).avif({ quality: 60 }).toFile(join(work, 'public/hero.avif'));
+    touched.add('public/hero.avif');
     edit('app/page.js', '<img className="hero" src="/hero.png" />', '<img className="hero" src="/hero.avif" width="1600" height="900" fetchPriority="high" />');
   },
   'speed:noop': () => edit('app/page.js', 'export default function Home() {', '// Home page.\nexport default function Home() {'),
@@ -126,6 +130,7 @@ const fixer = {
   'seo:img-alt': () => edit('app/page.js', 'className="hero" src=', 'className="hero" alt="Fixture Co studio" src='),
 };
 
+touched.clear();
 for (const f of sel.apply) {
   log('Apply', f.key);
   await fixer[f.key]();
@@ -134,7 +139,7 @@ for (const f of sel.apply) {
   if (b.code === 1) {
     log('Repair attempt (still broken)', f.key);
     edit('app/layout.js', "weight: ['400'", "weight: ['400' /* repaired? */");
-    git('add', '-A'); git('commit', '-q', '--amend', '--no-edit');
+    stage(); git('commit', '-q', '--amend', '--no-edit');
     b = node('proof.mjs', 'build', f.key);
     if (b.code === 1) nodeOk('proof.mjs', 'undo', f.key, '--reason', 'broke-build', '--log', JSON.parse(b.out).log);
     continue;

@@ -11,6 +11,7 @@ import desktopConfig from 'lighthouse/core/config/desktop-config.js';
 import * as chromeLauncher from 'chrome-launcher';
 import { chromium } from 'playwright';
 import { median } from './lib/decide.mjs';
+import { onExit } from './lib/proc.mjs';
 
 function chromePath() {
   try { return chromeLauncher.Launcher.getInstallations()[0] ?? chromium.executablePath(); }
@@ -51,6 +52,8 @@ async function once(url, port, device) {
 
 export async function measure(url, { runs = 3 } = {}) {
   const chrome = await chromeLauncher.launch({ chromePath: chromePath(), chromeFlags: ['--headless=new', '--no-sandbox'] });
+  // Interrupted mid-run (agent tool timeout, Ctrl+C): don't leave Chrome running.
+  const forget = onExit(() => { try { process.kill(chrome.pid, 'SIGKILL'); } catch { /* gone */ } });
   const out = { url, runs, at: new Date().toISOString(), samples: {} };
   try {
     for (const device of ['mobile', 'desktop']) {
@@ -69,6 +72,7 @@ export async function measure(url, { runs = 3 } = {}) {
       };
     }
   } finally {
+    forget();
     await chrome.kill();
   }
   return out;

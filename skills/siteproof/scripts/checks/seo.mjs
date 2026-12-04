@@ -1,20 +1,23 @@
 // SEO pass/fail checks. Sitemap, JSON-LD graph, broken links and image checks are ported from
 // metawhisp/amazing-seo-skill (Apache-2.0): sitemap_validator.py, schema_graph_checker.py,
 // broken_links_checker.py, images_audit.py. See LICENSES/amazing-seo-skill-NOTICE.
-import { sitemapUrls } from './lib.mjs';
+import { sitemapUrls, unmeasured, why, verdict, inconclusive, judgeable } from './lib.mjs';
 
 const path = (u) => new URL(u).pathname;
 
-// Run fn(url, snapshot) on every page with JS off (what crawlers read first); collect failures.
+// Run fn(snapshot, url) on every page with JS off (what crawlers read first); collect failures.
 async function perPage(ctx, fn) {
-  const failures = [];
+  const failures = [], unknown = [];
+  let checked = 0;
   for (const url of await ctx.pages()) {
     const s = await ctx.snapshot(url, false);
-    if (s.status !== 200) continue; // broken pages are seo.broken-links' job
+    if (!judgeable(ctx, url, s, failures, unknown)) continue;
+    checked++;
     const detail = fn(s, url);
     if (detail) failures.push({ url: path(url), detail });
   }
-  return { pass: failures.length === 0, failures };
+  if (!checked && !failures.length && !unknown.length) return inconclusive('no sampled page answered HTTP 200');
+  return verdict(failures, unknown, { info: { pagesChecked: checked } });
 }
 
 const LASTMOD_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -44,10 +47,11 @@ export const seoChecks = [
     id: 'seo.sitemap', title: '/sitemap.xml exists, is valid and lists live pages',
     async run(ctx) {
       const sm = await sitemapUrls(ctx.get);
-      if (sm.status !== 200) return { pass: false, failures: [{ url: '/sitemap.xml', detail: `HTTP ${sm.status}` }] };
-      if (sm.error) return { pass: false, failures: [{ url: '/sitemap.xml', detail: sm.error }] };
-      if (!sm.urls.length) return { pass: false, failures: [{ url: '/sitemap.xml', detail: 'no <loc> entries' }] };
-      const failures = [];
+      if (unmeasured(sm.status)) return inconclusive(`/sitemap.xml: ${why(sm.status)}`);
+      if (sm.status !== 200) return verdict([{ url: '/sitemap.xml', detail: `HTTP ${sm.status}` }]);
+      if (sm.error) return verdict([{ url: '/sitemap.xml', detail: sm.error }]);
+      if (!sm.urls.length) return verdict([{ url: '/sitemap.xml', detail: 'no <loc> entries' }]);
+      const failures = [], unknown = [];
       const text = (await ctx.get('/sitemap.xml')).text;
       const lastmods = [...text.matchAll(/<lastmod>\s*([^<\s]+)\s*<\/lastmod>/g)].map(m => m[1]);
       const bad = lastmods.filter(l => !LASTMOD_RE.test(l));
@@ -66,21 +70,23 @@ export const seoChecks = [
           l = ctx.origin + new URL(u).pathname + new URL(u).search; // check the path on whatever we're proving
         }
         const r = await ctx.get(l);
-        if (r.status !== 200) failures.push({ url: path(l), detail: `listed in sitemap but HTTP ${r.status}` });
+        if (unmeasured(r.status)) unknown.push({ url: path(l), detail: why(r.status) });
+        else if (r.status !== 200) failures.push({ url: path(l), detail: `listed in sitemap but HTTP ${r.status}` });
       }
-      return { pass: failures.length === 0, failures, info: { urls: sm.urls.length, kind: sm.kind, declaredOrigin: declared } };
+      return verdict(failures, unknown, { info: { urls: sm.urls.length, kind: sm.kind, declaredOrigin: declared } });
     },
   },
   {
     id: 'seo.jsonld', title: 'JSON-LD parses, has @context/@type, homepage has structured data, @id entities agree across pages',
     async run(ctx) {
-      const failures = [];
+      const failures = [], unknown = [];
+      let checked = 0;
       const byId = new Map(); // @id -> {name, url(page)}
-      const pages = await ctx.pages();
-      for (const url of pages) {
+      for (const url of await ctx.pages()) {
         const s = await ctx.snapshot(url, false);
-        if (s.status !== 200) continue;
-        if (url === pages[0] && s.jsonld.length === 0) failures.push({ url: path(url), detail: 'homepage has no JSON-LD (Organization/WebSite expected)' });
+        if (!judgeable(ctx, url, s, failures, unknown)) continue;
+        checked++;
+        if (path(url) === '/' && s.jsonld.length === 0) failures.push({ url: path(url), detail: 'homepage has no JSON-LD (Organization/WebSite expected)' });
         s.jsonld.forEach((raw, i) => {
           let data;
           try { data = JSON.parse(raw); } catch (e) { failures.push({ url: path(url), detail: `block ${i + 1}: invalid JSON (${e.message})` }); return; }
@@ -100,27 +106,34 @@ export const seoChecks = [
           }
         });
       }
-      return { pass: failures.length === 0, failures };
+      if (!checked && !failures.length && !unknown.length) return inconclusive('no sampled page answered HTTP 200');
+      return verdict(failures, unknown);
     },
   },
   {
     id: 'seo.broken-links', title: 'Internal links resolve (no 4xx/5xx)',
     async run(ctx) {
       const targets = new Map(); // local url -> first page linking to it
+      const failures = [], unknown = [];
+      let checked = 0;
       for (const url of await ctx.pages()) {
         const s = await ctx.snapshot(url, false);
+        // Links are read from pages that loaded; a sampled page that didn't is itself a finding (or unknown).
+        if (!judgeable(ctx, url, s, failures, unknown)) continue;
+        checked++;
         for (const h of s.links) {
           if (/^(mailto:|tel:|javascript:|#)/i.test(h)) continue;
           const l = ctx.local(new URL(h, url).href);
           if (l && !targets.has(l.split('#')[0])) targets.set(l.split('#')[0], path(url));
         }
       }
-      const failures = [];
+      if (!checked && !failures.length && !unknown.length) return inconclusive('no sampled page answered HTTP 200');
       for (const [t, from] of [...targets].slice(0, 100)) {
         const r = await ctx.get(t);
-        if (r.status === 0 || r.status >= 400) failures.push({ url: path(t), detail: `HTTP ${r.status || 'unreachable'} (linked from ${from})` });
+        if (unmeasured(r.status)) unknown.push({ url: path(t), detail: `${why(r.status)} (linked from ${from})` });
+        else if (r.status >= 400) failures.push({ url: path(t), detail: `HTTP ${r.status} (linked from ${from})` });
       }
-      return { pass: failures.length === 0, failures, info: { checked: Math.min(targets.size, 100) } };
+      return verdict(failures, unknown, { info: { checked: Math.min(targets.size, 100) } });
     },
   },
   {

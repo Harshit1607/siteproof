@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { renderPlan, readTicks, selected, unselected, applyShortcut, parseShortcut, validateFix } from './lib/plan.mjs';
 import { initWorkdir, wd, readJson, auditChecks } from './lib/project.mjs';
+import { stateOf } from './lib/decide.mjs';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { url: { type: 'string' } } });
 const [cmd, arg] = positionals;
@@ -34,7 +35,8 @@ if (cmd === 'init') {
   const url = values.url ?? readJson(wd('audit', 'meta.json'), {}).url ?? prod?.url ?? '?';
   const md = renderPlan({
     url, date: new Date().toISOString().slice(0, 10), prod,
-    fixes, failingChecks: Object.keys(checks).filter(k => !checks[k].pass),
+    fixes, failingChecks: Object.keys(checks).filter(k => stateOf(checks[k]) === 'fail'),
+    unmeasuredChecks: Object.fromEntries(Object.keys(checks).filter(k => stateOf(checks[k]) === 'inconclusive').map(k => [k, checks[k].inconclusive])),
   });
   writeFileSync(planFile, md);
   const ticks = readTicks(md);

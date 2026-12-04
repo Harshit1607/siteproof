@@ -74,3 +74,9 @@ test('schema: validation catches missing pieces', () => {
   assert.ok(validateFix({ ...fixes[1], impact: 7 }).some(e => /impact/.test(e)));
   assert.ok(validateFix({ ...fixes[1], key: 'SEO:Bad Key' }).some(e => /key/.test(e)));
 });
+
+test('plan: checks the audit could not measure are listed as such, not as passing or failing', () => {
+  const md2 = renderPlan({ url: 'https://x.test', date: '2026-09-22', prod: null, fixes, failingChecks: ['seo.title'], unmeasuredChecks: { 'seo.sitemap': '/sitemap.xml: HTTP 403' } });
+  assert.match(md2, /## Failing checks at audit\n\n`seo.title`/);
+  assert.match(md2, /## Checks siteproof could not measure\n\n- `seo.sitemap`: \/sitemap.xml: HTTP 403/);
+});

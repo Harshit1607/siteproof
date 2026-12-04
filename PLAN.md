@@ -90,7 +90,7 @@ Copied files keep their original license headers. Ported Apache-2.0 code keeps i
   - Real numbers (e.g. "LCP −2.1s") shown as the reason, not used in the maths.
 - Each Speed Fix declares its **Target Metric** (LCP, TBT, CLS or bytes).
 - Plan written to `siteproof/plan.md` as a ranked checkbox list, all ticked by default. User unticks in the file, or uses chat shortcuts ("Speed only", "top 10", "low-risk only") that tick the file for them.
-- Rows matching an open siteproof issue are marked, so selecting them closes it.
+- Rows matching an open siteproof issue are marked; shipping one links the issue (`Refs #N`), and the next audit ticks it once prod no longer shows the problem.
 - `siteproof/` is added to `.gitignore`, never committed.
 
 ```
@@ -134,7 +134,7 @@ Copied files keep their original license headers. Ported Apache-2.0 code keeps i
 - Still-failing checks nobody picked
 - Screenshot proof the UI didn't change
 
-**Deferred Fix issue** (GitHub Issues via `gh`), a single issue containing every Deferred Fix, labelled `siteproof` + Area + reason (`deferred` / `failed-proof` / `broke-build` / `changes-ui` / `content`). Body includes stable keys (`<!-- siteproof:<area>:<slug> -->`) for dedup, plus measured numbers where relevant. On each audit, open siteproof issues whose Findings no longer exist get a comment and are closed.
+**Deferred Fix issue** (GitHub Issues via `gh`), a single issue containing every Deferred Fix, labelled `siteproof` + Area + reason (`deferred` / `failed-proof` / `broke-build` / `changes-ui` / `content`). Its body is a checklist, one box per problem with a stable key (`<!-- siteproof:<area>:<slug> -->`) for dedup, plus measured numbers where relevant; every run rewrites it with every problem still tracked. On each audit, problems whose Findings no longer exist are ticked, and the issue is closed once every box is ticked.
 
 ---
 
