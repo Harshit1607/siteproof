@@ -105,7 +105,8 @@ function pmCommandIndex(ws, i) {
   return j;
 }
 
-function deploy(ws, i) {
+// `strict`: the word was found among another program's arguments, so only an explicit deploy counts.
+function deploy(ws, i, strict = false) {
   const t = tool(ws[i]);
   const rest = ws.slice(i + 1);
   if (t === 'wrangler') {
@@ -119,6 +120,7 @@ function deploy(ws, i) {
   if (t === 'vercel') {
     if (rest.some(a => /^--prod(=|$)/.test(a))) return true;
     const [sub] = positionals(ws, i, 1, ['--scope', '--token', '-t', '-S', '--cwd', '-A', '--local-config', '-Q', '--global-config', '--team', '-T']);
+    if (strict) return ['deploy', 'promote', 'redeploy', 'rollback', 'alias'].includes(sub);
     if (!sub) return !rest.some(a => /^(-v|--version|-h|--help)$/.test(a));
     return !VERCEL_SAFE.has(sub); // deploy, promote, redeploy, rollback, alias, or a path to deploy
   }
@@ -139,7 +141,7 @@ function deploy(ws, i) {
 
 // Index of the program a simple command runs, past `VAR=value` prefixes and wrappers (`sudo`, `env`,
 // `npx`, `pnpm dlx`, `timeout 60`, …) and their options.
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'time', 'timeout', 'nohup', 'nice', 'xargs', 'stdbuf', 'npx', 'pnpx', 'bunx', 'dotenv', 'env-cmd', 'cross-env']);
+const WRAPPERS = new Set(['sudo', 'env', 'exec', 'time', 'timeout', 'nohup', 'nice', 'xargs', 'stdbuf', 'npx', 'pnpx', 'bunx', 'dotenv', 'env-cmd', 'cross-env']);
 const WRAPPER_OPTS_WITH_VALUE = ['-p', '--package', '-u', '--user', '-g', '--group', '-n', '-e', '-C', '--chdir', '-k', '-s', '--signal', '--kill-after', '-I', '-P', '-L', '-d', '-a', '-f', '--file'];
 const isAssignment = (w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
 function programIndex(ws) {
@@ -170,38 +172,39 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'pow
 const DEPLOY_TOOLS = new Set(['wrangler', 'opennextjs-cloudflare', 'vercel', 'netlify', 'ntl', 'firebase', 'fly', 'flyctl', 'gcloud', 'amplify', 'railway']);
 const NO_EXEC = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'less', 'more', 'head', 'tail', 'ls', 'cd', 'mkdir', 'touch', 'rm', 'test', 'Write-Output', 'Write-Host', 'Select-String', 'Get-Content']);
 
-function simpleCommandReason(cmd) {
-  const ws = words(cmd);
-  return programReason(ws, programIndex(ws));
-}
-
-function programReason(ws, i) {
+// `strict`: a command line found among another program's arguments (prose, a sed expression, …): a path
+// there is an argument, not a program, and only an explicit deploy counts.
+const isPath = (w) => /[\\/]/.test(w);
+function programReason(ws, i, strict = false) {
   if (i >= ws.length) return null;
   const t = tool(ws[i]);
-  if (t === 'git' && forcePush(ws, i)) return REASONS.force;
-  if (deploy(ws, i)) return REASONS.deploy;
+  const named = !(strict && isPath(ws[i]));
+  if (named && t === 'git' && forcePush(ws, i)) return REASONS.force;
+  if (named && deploy(ws, i, strict)) return REASONS.deploy;
   // A command line run by another program: `bash -c "…"`, `powershell -Command …`, `cmd /c …`, `eval "…"`.
-  if (t === 'eval') return commandReason(ws.slice(i + 1).join(' '));
+  if (t === 'eval') return commandReason(ws.slice(i + 1).join(' '), strict);
   if (SHELLS.has(t)) {
     const c = ws.findIndex((w, j) => j > i && /^(-[a-z]*c|-command|\/c|\/k)$/i.test(w));
-    if (c > 0) return commandReason(ws.slice(c + 1).join(' '));
+    if (c > 0) return commandReason(ws.slice(c + 1).join(' '), strict);
   }
   // `pnpm wrangler deploy`, `yarn vercel --prod`: a package manager running a local bin.
-  if (PACKAGE_MANAGERS.includes(t)) return programReason(ws, pmCommandIndex(ws, i));
+  if (PACKAGE_MANAGERS.includes(t)) return programReason(ws, pmCommandIndex(ws, i), strict);
   if (t === 'git' || t === 'eval' || SHELLS.has(t) || DEPLOY_TOOLS.has(t) || NO_EXEC.has(t) || NO_EXEC.has(ws[i])) return null;
   for (let j = i + 1; j < ws.length; j++) {
+    if (isPath(ws[j])) continue;
     if (tool(ws[j]) === 'git' && forcePush(ws, j)) return REASONS.force;
-    if (deploy(ws, j)) return REASONS.deploy;
-    if (/\s/.test(ws[j])) { const r = commandReason(ws[j].replace(/^-[^=\s]*=/, '')); if (r) return r; }
+    if (deploy(ws, j, true)) return REASONS.deploy;
+    if (/\s/.test(ws[j])) { const r = commandReason(ws[j].replace(/^-[^=\s]*=/, ''), true); if (r) return r; }
   }
   return null;
 }
 
-export function commandReason(command) {
+export function commandReason(command, strict = false) {
   const c = String(command ?? '');
   if (ENV_WRITE.test(c)) return 'siteproof blocks writes to .env files (secrets).';
   for (const part of splitCommands(c)) {
-    const r = simpleCommandReason(part);
+    const ws = words(part);
+    const r = programReason(ws, programIndex(ws), strict);
     if (r) return r;
   }
   return null;

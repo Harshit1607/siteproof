@@ -92,12 +92,16 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'op run --env-file=.env -- npx wrangler deploy', 'infisical run -- vercel --prod', 'doppler run -- git push --force',
     'infisical run --command "wrangler deploy"', 'doppler run --command="npm run deploy"', 'npx concurrently "wrangler deploy"',
     'watch -n 60 wrangler deploy', 'npx dotenvx run -f .env.prod wrangler deploy', 'ssh host wrangler deploy', 'ssh host "git push -f"',
+    'command vercel --prod', 'ssh host vercel deploy', 'npx concurrently "vercel --prod"',
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'wrangler dev', 'wrangler versions list', 'npx opennextjs-cloudflare build', 'opennextjs-cloudflare preview', 'vercel dev', 'vercel env pull',
     'vercel --version', 'vercel build', 'netlify dev', 'netlify build', 'firebase emulators:start', 'grep -r vercel package.json',
     'echo "deploy with vercel --prod"', 'git commit -m "deploy to vercel"', 'npm run build', 'pnpm run deployment-notes',
-    'pnpm wrangler dev', 'pnpm exec wrangler versions list', 'doppler run -- wrangler dev', 'npm run build -- --prod', 'npx concurrently "next dev" "wrangler dev"', 'ssh host ls', 'pnpm add -D wrangler', 'yarn --version', 'timeout 60 wrangler dev',
+    'pnpm wrangler dev', 'pnpm exec wrangler versions list', 'doppler run -- wrangler dev', 'npm run build -- --prod', 'npx concurrently "next dev" "wrangler dev"', 'ssh host ls', 'pnpm add -D wrangler',
+    'node S/proof.mjs undo seo:x --reason cannot-apply --detail "redirects live in the vercel dashboard"',
+    'find . -name "*.tsx" -exec grep -l vercel {} +', 'npm install -D vercel', 'pnpm add vercel', 'which vercel', 'npx which vercel',
+    'npm view vercel version', "sed -i 's/vercel deploy/x/' README.md", 'gh pr create --title "Speed: fix vercel analytics"', 'command -v vercel', 'yarn --version', 'timeout 60 wrangler dev',
   ]) assert.equal(decide(bash(c), false), null, c);
 });
 
