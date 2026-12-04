@@ -71,6 +71,7 @@ test('force pushes are caught with git options before push, and only in the push
     'git -C "/my repo" push origin +main', 'git push --mirror', 'git push --force-with-lease=main:abc origin main',
     'cd app && git push -f', 'FOO=1 git push --force', 'sudo -u ci git push -f', 'bash -c "git push --force origin main"',
     'powershell -Command git push --force', 'eval "git push -f"', 'git status; git push -f', '(cd app && git push -f)', 'echo $(git push -f)',
+    'timeout 120 git push --force origin main', 'timeout -s KILL 60 git push -f', 'echo main | xargs -I{} git push -f origin {}',
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'git push origin main && rm -rf .next', 'git push -u origin siteproof/2026-09-22 | tee push.log', 'git fetch -f origin',
@@ -85,11 +86,14 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'vercel --prod', 'vercel', 'npx vercel deploy --prebuilt', 'vercel promote https://x.vercel.app', 'vercel ./dist',
     'netlify deploy --prod', 'netlify deploy', 'npx netlify-cli deploy', 'npx vercel@latest --prod', 'npx -y @opennextjs/cloudflare@1.2 deploy', 'npx firebase-tools deploy', 'firebase deploy --only hosting', 'firebase hosting:channel:deploy pr-1',
     'fly deploy', 'gcloud run deploy web --source .', 'npm run deploy:prod', 'pnpm --filter web run deploy', 'yarn deploy',
+    'pnpm wrangler deploy', 'yarn wrangler deploy', 'bun opennextjs-cloudflare deploy', 'pnpm --filter web exec wrangler deploy',
+    'pnpm -F web wrangler versions deploy', 'timeout 600 npx wrangler deploy', 'stdbuf -oL npx vercel --prod',
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'wrangler dev', 'wrangler versions list', 'npx opennextjs-cloudflare build', 'opennextjs-cloudflare preview', 'vercel dev', 'vercel env pull',
     'vercel --version', 'vercel build', 'netlify dev', 'netlify build', 'firebase emulators:start', 'grep -r vercel package.json',
     'echo "deploy with vercel --prod"', 'git commit -m "deploy to vercel"', 'npm run build', 'pnpm run deployment-notes',
+    'pnpm wrangler dev', 'pnpm exec wrangler versions list', 'pnpm add -D wrangler', 'yarn --version', 'timeout 60 wrangler dev',
   ]) assert.equal(decide(bash(c), false), null, c);
 });
 
@@ -125,6 +129,17 @@ test('during a fix run: a whole-file write of package.json is judged against the
   assert.equal(decide(write('{"scripts":{"lint":"next lint --quiet","build":"next build"},"dependencies":{"next-sitemap":"^4"}}'), true), null, 'an existing --quiet is not newly loosened');
   assert.ok(decide(write('{"scripts":{"lint":"next lint --quiet","build":"next build --no-lint"}}'), true), 'build loosened relative to the file on disk');
   assert.ok(decide(write('{"scripts":{"lint":"next lint --quiet"}}'), true), 'build script dropped');
+});
+
+test('during a fix run: a write may not add suppressions next to ones the file already has', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'siteproof-guard-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const page = '/* eslint-disable react/no-danger */\nexport default function Page() { return null; }\n';
+  writeFileSync(join(cwd, 'page.tsx'), page);
+  const write = (content) => ({ tool_name: 'Write', tool_input: { file_path: join(cwd, 'page.tsx'), content }, cwd });
+  assert.equal(decide(write(page.replace('null', '<main />')), true), null, 'the existing suppression is kept, not added');
+  assert.ok(decide(write(page + '// eslint-disable-next-line\nfoo();\n'), true), 'a second eslint-disable is new');
+  assert.ok(decide(edit('app/page.tsx', '// @ts-ignore\na()\n// @ts-ignore\nb()', '// @ts-ignore\na()'), true), 'an edit that adds a second @ts-ignore');
 });
 
 test('commit gate: loosened scripts and other linters\' suppressions fail the build step too', () => {

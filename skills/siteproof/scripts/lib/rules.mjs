@@ -96,6 +96,15 @@ function forcePush(ws, i) {
 const VERCEL_SAFE = new Set(['dev', 'env', 'link', 'pull', 'build', 'login', 'logout', 'whoami', 'logs', 'ls', 'list', 'inspect', 'help', 'init', 'switch', 'teams', 'project', 'projects', 'domains', 'dns', 'certs', 'secrets', 'git', 'telemetry', 'integration', 'bisect', 'open', 'target', 'cache', 'mcp', 'curl', 'httpstat', 'blob']);
 const WRANGLER_OPTS_WITH_VALUE = ['-e', '--env', '-c', '--config', '--cwd', '--name'];
 
+const PACKAGE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun'];
+const PM_OPTS_WITH_VALUE = ['--filter', '-F', '--prefix', '-C', '--dir', '--workspace', '-w', '--cwd'];
+// Index of a package manager's first positional word (its command, a script or a local bin).
+function pmCommandIndex(ws, i) {
+  let j = i + 1;
+  while (j < ws.length && ws[j].startsWith('-')) j += PM_OPTS_WITH_VALUE.includes(ws[j]) ? 2 : 1;
+  return j;
+}
+
 function deploy(ws, i) {
   const t = tool(ws[i]);
   const rest = ws.slice(i + 1);
@@ -119,9 +128,9 @@ function deploy(ws, i) {
   if (t === 'gcloud') return positionals(ws, i, 3).includes('deploy');
   if (t === 'amplify') return positionals(ws, i, 1)[0] === 'publish';
   if (t === 'railway') return ['up', 'deploy', 'redeploy'].includes(positionals(ws, i, 1)[0]);
-  if (['npm', 'pnpm', 'yarn', 'bun'].includes(t)) {
+  if (PACKAGE_MANAGERS.includes(t)) {
     // `npm run deploy`, `pnpm --filter web run deploy:prod`, `yarn deploy`: any package script named deploy*.
-    const [a, b] = positionals(ws, i, 2, ['--filter', '-F', '--prefix', '-C', '--dir', '--workspace', '-w', '--cwd']);
+    const [a, b] = positionals(ws, i, 2, PM_OPTS_WITH_VALUE);
     const script = ['run', 'run-script'].includes(a) ? b : a;
     return /^deploy([:-]|$)/.test(script ?? '');
   }
@@ -129,9 +138,9 @@ function deploy(ws, i) {
 }
 
 // Index of the program a simple command runs, past `VAR=value` prefixes and wrappers (`sudo`, `env`,
-// `npx`, `pnpm dlx`, …) and their options.
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'time', 'nohup', 'nice', 'npx', 'pnpx', 'bunx', 'dotenv', 'cross-env']);
-const WRAPPER_OPTS_WITH_VALUE = ['-p', '--package', '-u', '--user', '-g', '--group', '-n', '-e', '-C', '--chdir'];
+// `npx`, `pnpm dlx`, `timeout 60`, …) and their options.
+const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'time', 'timeout', 'nohup', 'nice', 'xargs', 'stdbuf', 'npx', 'pnpx', 'bunx', 'dotenv', 'cross-env']);
+const WRAPPER_OPTS_WITH_VALUE = ['-p', '--package', '-u', '--user', '-g', '--group', '-n', '-e', '-C', '--chdir', '-k', '-s', '--signal', '--kill-after', '-I', '-P', '-L', '-d', '-a'];
 const isAssignment = (w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
 function programIndex(ws) {
   let i = 0;
@@ -140,7 +149,10 @@ function programIndex(ws) {
     if (i >= ws.length) return i;
     const t = tool(ws[i]);
     let wrapped = WRAPPERS.has(t);
-    if (!wrapped && ['npm', 'pnpm', 'yarn', 'bun'].includes(t) && ['exec', 'x', 'dlx'].includes(ws[i + 1])) { i++; wrapped = true; }
+    if (!wrapped && PACKAGE_MANAGERS.includes(t)) {
+      const j = pmCommandIndex(ws, i);
+      if (['exec', 'x', 'dlx'].includes(ws[j])) { i = j; wrapped = true; }
+    }
     if (!wrapped) return i;
     i++;
     while (i < ws.length && (ws[i].startsWith('-') || isAssignment(ws[i]))) {
@@ -148,6 +160,7 @@ function programIndex(ws) {
       if (WRAPPER_OPTS_WITH_VALUE.includes(ws[i])) i++;
       i++;
     }
+    if (t === 'timeout') i++; // its duration
   }
 }
 
@@ -155,7 +168,10 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'pow
 
 function simpleCommandReason(cmd) {
   const ws = words(cmd);
-  const i = programIndex(ws);
+  return programReason(ws, programIndex(ws));
+}
+
+function programReason(ws, i) {
   if (i >= ws.length) return null;
   const t = tool(ws[i]);
   if (t === 'git' && forcePush(ws, i)) return REASONS.force;
@@ -166,6 +182,8 @@ function simpleCommandReason(cmd) {
     const c = ws.findIndex((w, j) => j > i && /^(-[a-z]*c|-command|\/c|\/k)$/i.test(w));
     if (c > 0) return commandReason(ws.slice(c + 1).join(' '));
   }
+  // `pnpm wrangler deploy`, `yarn vercel --prod`: a package manager running a local bin.
+  if (PACKAGE_MANAGERS.includes(t)) return programReason(ws, pmCommandIndex(ws, i));
   return null;
 }
 
@@ -214,9 +232,17 @@ export function scriptsLoosened(added, removed) {
   return null;
 }
 
+const SUPPRESS_ALL = new RegExp(SUPPRESS.source, 'g');
+const suppressions = (text) => {
+  const n = {};
+  for (const [m] of String(text ?? '').matchAll(SUPPRESS_ALL)) n[m] = (n[m] ?? 0) + 1;
+  return n;
+};
+
+/** A suppression token that `added` holds more often than `removed`, or null. */
 export function suppressionAdded(added, removed) {
-  const m = String(added ?? '').match(SUPPRESS);
-  return m && !String(removed ?? '').includes(m[0]) ? m[0] : null;
+  const now = suppressions(added), before = suppressions(removed);
+  return Object.keys(now).find(m => now[m] > (before[m] ?? 0)) ?? null;
 }
 
 /**
