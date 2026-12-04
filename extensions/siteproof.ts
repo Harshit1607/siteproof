@@ -60,6 +60,7 @@ export default function siteproof(pi: ExtensionAPI): void {
 					paths,
 					added: strings(input.content, input.newText, input.new_string, ...edits.map(e => e.newText ?? e.new_string)).join("\n"),
 					removed: strings(input.oldText, input.old_string, ...edits.map(e => e.oldText ?? e.old_string)).join("\n"),
+					wholeFile: typeof input.content === "string",
 					cwd,
 				},
 				isFixing(cwd),

@@ -65,7 +65,7 @@ export function words(command) {
 
 // A program word as a tool name: no directory, Windows extension or npx `@version`; npm package names
 // of the CLIs mapped to their commands.
-const PACKAGE_BIN = { 'netlify-cli': 'netlify', 'firebase-tools': 'firebase', '@opennextjs/cloudflare': 'opennextjs-cloudflare' };
+const PACKAGE_BIN = { 'netlify-cli': 'netlify', 'firebase-tools': 'firebase', '@opennextjs/cloudflare': 'opennextjs-cloudflare', 'dotenv-cli': 'dotenv' };
 const tool = (w) => {
   const pkg = w.toLowerCase().replace(/(.)@[^/]*$/, '$1');
   return PACKAGE_BIN[pkg] ?? pkg.replace(/^.*[\\/]/, '').replace(/\.(cmd|exe|ps1|bat)$/i, '');
@@ -139,8 +139,8 @@ function deploy(ws, i) {
 
 // Index of the program a simple command runs, past `VAR=value` prefixes and wrappers (`sudo`, `env`,
 // `npx`, `pnpm dlx`, `timeout 60`, …) and their options.
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'time', 'timeout', 'nohup', 'nice', 'xargs', 'stdbuf', 'npx', 'pnpx', 'bunx', 'dotenv', 'cross-env']);
-const WRAPPER_OPTS_WITH_VALUE = ['-p', '--package', '-u', '--user', '-g', '--group', '-n', '-e', '-C', '--chdir', '-k', '-s', '--signal', '--kill-after', '-I', '-P', '-L', '-d', '-a'];
+const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'time', 'timeout', 'nohup', 'nice', 'xargs', 'stdbuf', 'npx', 'pnpx', 'bunx', 'dotenv', 'env-cmd', 'cross-env']);
+const WRAPPER_OPTS_WITH_VALUE = ['-p', '--package', '-u', '--user', '-g', '--group', '-n', '-e', '-C', '--chdir', '-k', '-s', '--signal', '--kill-after', '-I', '-P', '-L', '-d', '-a', '-f', '--file'];
 const isAssignment = (w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
 function programIndex(ws) {
   let i = 0;
@@ -181,6 +181,13 @@ function programReason(ws, i) {
   if (SHELLS.has(t)) {
     const c = ws.findIndex((w, j) => j > i && /^(-[a-z]*c|-command|\/c|\/k)$/i.test(w));
     if (c > 0) return commandReason(ws.slice(c + 1).join(' '));
+  }
+  // `doppler run -- wrangler deploy`, `op run -- npx vercel --prod`: a launcher running the command after `--`.
+  const sep = ws.indexOf('--', i + 1);
+  if (sep > 0) {
+    const rest = ws.slice(sep + 1);
+    const r = programReason(rest, programIndex(rest));
+    if (r) return r;
   }
   // `pnpm wrangler deploy`, `yarn vercel --prod`: a package manager running a local bin.
   if (PACKAGE_MANAGERS.includes(t)) return programReason(ws, pmCommandIndex(ws, i));
@@ -247,15 +254,15 @@ export function suppressionAdded(added, removed) {
 
 /**
  * One tool call, reduced by a harness adapter to: a shell `command`, or an edit's `paths` plus the text it
- * `added` / `removed` (when the harness exposes it). A whole-file write has no `removed`; given the `cwd`, it is
- * compared against the files on disk. Returns the reason to block, or null.
+ * `added` / `removed` (when the harness exposes it). A `wholeFile` write is compared against the files on disk
+ * under `cwd`. Returns the reason to block, or null.
  */
-export function decide({ command, paths = [], added = '', removed = '', cwd }, fixing) {
+export function decide({ command, paths = [], added = '', removed = '', wholeFile = false, cwd }, fixing) {
   if (command !== undefined) return commandReason(command);
   if (paths.some(p => ENV_FILE.test(p))) return REASONS.env;
   if (!fixing) return null;
   if (paths.some(p => LINT_TS_CONFIG.test(p))) return REASONS.config;
-  if (!removed && cwd) removed = paths.map(p => { try { return readFileSync(resolve(cwd, p), 'utf8'); } catch { return ''; } }).join('\n');
+  if (wholeFile && cwd) removed = paths.map(p => { try { return readFileSync(resolve(cwd, p), 'utf8'); } catch { return ''; } }).join('\n');
   const loosened = paths.some(p => PACKAGE_JSON.test(p)) && scriptsLoosened(added, removed);
   if (loosened) return REASONS.scripts(loosened);
   const token = suppressionAdded(added, removed);

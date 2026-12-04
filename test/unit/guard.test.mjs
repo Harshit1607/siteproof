@@ -88,12 +88,14 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'fly deploy', 'gcloud run deploy web --source .', 'npm run deploy:prod', 'pnpm --filter web run deploy', 'yarn deploy',
     'pnpm wrangler deploy', 'yarn wrangler deploy', 'bun opennextjs-cloudflare deploy', 'pnpm --filter web exec wrangler deploy',
     'pnpm -F web wrangler versions deploy', 'timeout 600 npx wrangler deploy', 'stdbuf -oL npx vercel --prod',
+    'doppler run -- wrangler deploy', 'npx dotenv-cli -- wrangler deploy', 'npx env-cmd -f .env.prod wrangler deploy',
+    'op run --env-file=.env -- npx wrangler deploy', 'infisical run -- vercel --prod', 'doppler run -- git push --force',
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'wrangler dev', 'wrangler versions list', 'npx opennextjs-cloudflare build', 'opennextjs-cloudflare preview', 'vercel dev', 'vercel env pull',
     'vercel --version', 'vercel build', 'netlify dev', 'netlify build', 'firebase emulators:start', 'grep -r vercel package.json',
     'echo "deploy with vercel --prod"', 'git commit -m "deploy to vercel"', 'npm run build', 'pnpm run deployment-notes',
-    'pnpm wrangler dev', 'pnpm exec wrangler versions list', 'pnpm add -D wrangler', 'yarn --version', 'timeout 60 wrangler dev',
+    'pnpm wrangler dev', 'pnpm exec wrangler versions list', 'doppler run -- wrangler dev', 'npm run build -- --prod', 'pnpm add -D wrangler', 'yarn --version', 'timeout 60 wrangler dev',
   ]) assert.equal(decide(bash(c), false), null, c);
 });
 
@@ -129,6 +131,16 @@ test('during a fix run: a whole-file write of package.json is judged against the
   assert.equal(decide(write('{"scripts":{"lint":"next lint --quiet","build":"next build"},"dependencies":{"next-sitemap":"^4"}}'), true), null, 'an existing --quiet is not newly loosened');
   assert.ok(decide(write('{"scripts":{"lint":"next lint --quiet","build":"next build --no-lint"}}'), true), 'build loosened relative to the file on disk');
   assert.ok(decide(write('{"scripts":{"lint":"next lint --quiet"}}'), true), 'build script dropped');
+});
+
+test('during a fix run: an insert-only patch is judged on the lines it adds, not the file on disk', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'siteproof-guard-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, 'package.json'), '{"scripts":{"build":"next build"},"dependencies":{}}');
+  writeFileSync(join(cwd, 'page.tsx'), '/* eslint-disable react/no-danger */\nexport default 1;\n');
+  const call = (body) => ({ ...patch(body), cwd });
+  assert.equal(decide(call('*** Update File: package.json\n@@\n+    "sharp": "^0.34.0",'), true), null, 'adding a dependency');
+  assert.ok(decide(call('*** Update File: page.tsx\n@@\n+// eslint-disable-next-line\n+foo();'), true), 'a new eslint-disable');
 });
 
 test('during a fix run: a write may not add suppressions next to ones the file already has', (t) => {
