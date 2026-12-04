@@ -39,7 +39,8 @@ function project(t) {
   return { dir, git, put, build, commit, run };
 }
 
-test('a Chrome profile swept into the Fix commit fails the rules step (the 172-file commit)', (t) => {
+// chrome-launcher under WSL: a Linux process creating a directory whose name contains backslashes. POSIX only.
+test('a Chrome profile swept into the Fix commit fails the rules step (the 172-file commit)', { skip: process.platform === 'win32' && 'backslashes are separators on Windows' }, (t) => {
   const p = project(t);
   p.put('public/robots.txt', 'User-agent: *\nAllow: /\n');
   // What chrome-launcher leaves in the project root on WSL: a directory literally named like a Windows path.
