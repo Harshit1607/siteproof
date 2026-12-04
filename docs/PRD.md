@@ -90,8 +90,8 @@ The promise: *fixes that are proven to work and proven not to break the UI.*
 55. As a site owner, I want content suggestions filed as issues, so that a writer can act on them.
 56. As a site owner, I want a single issue for all Deferred Fixes, labelled with siteproof, their Areas and reasons, so that the backlog is consolidated.
 57. As a site owner, I want re-running the audit not to create duplicate issues, so that the backlog stays clean.
-58. As a site owner, I want picking a previously deferred Fix to close its issue when the PR merges, so that the backlog updates itself.
-59. As a site owner, I want open siteproof issues whose problem no longer exists to get a comment and be closed on the next audit, so that the backlog doesn't go stale.
+58. As a site owner, I want picking a previously deferred Fix to link its issue in the PR without closing it (the issue tracks other problems too), so that the backlog updates itself without losing anything.
+59. As a site owner, I want each problem the next audit no longer finds to be ticked in the issue, and the issue closed once every box is ticked, so that the backlog doesn't go stale.
 
 ### Plugin and credits
 
