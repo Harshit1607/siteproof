@@ -11,11 +11,11 @@
 //
 // Exit 0 = ready (one line on stdout). Exit 1 = install failed (the line says how to retry).
 // --hook: always exits 0 and prints nothing when already ready.
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync, execSync } from 'node:child_process';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,26 +40,6 @@ function npmInstall(dir) {
 }
 
 /**
- * Keeps the node_modules link out of `git status` when the skill sits inside a project's repository (a
- * project-scoped install). The skill's own .gitignore already does; this covers installers that drop
- * dotfiles. Appends to the repository's info/exclude only when git doesn't ignore the link yet.
- */
-export function ignoreLink(link) {
-  const cwd = dirname(link);
-  const run = (args) => { try { return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; } };
-  if (run(['rev-parse', '--is-inside-work-tree']) !== 'true') return false;
-  if (run(['check-ignore', '-q', '--no-index', 'node_modules']) !== null) return false; // exit 0: already ignored
-  const exclude = run(['rev-parse', '--git-path', 'info/exclude']);
-  const prefix = run(['rev-parse', '--show-prefix']);
-  if (exclude === null || prefix === null) return false;
-  const file = resolve(cwd, exclude);
-  const cur = read(file) ?? '';
-  mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, `${cur && !cur.endsWith('\n') ? '\n' : ''}/${prefix}node_modules\n`);
-  return true;
-}
-
-/**
  * Returns 'dev' (real node_modules left alone), 'ok' (already linked to a ready install),
  * 'linked' (a ready install existed, now linked) or 'installed'. Throws when npm fails.
  */
@@ -70,7 +50,7 @@ export function ensureDeps(skill = SKILL_DIR, cache = cacheDir(), install = npmI
   const deps = join(cache, `deps-${createHash('sha256').update(lock).digest('hex').slice(0, 12)}`);
   const ready = join(deps, '.ready');
   const modules = join(deps, 'node_modules');
-  if (existsSync(ready) && real(link) === real(modules)) { ignoreLink(link); return 'ok'; }
+  if (existsSync(ready) && real(link) === real(modules)) return 'ok';
 
   let installed = false;
   const mutex = `${deps}.lock`;
@@ -101,7 +81,6 @@ export function ensureDeps(skill = SKILL_DIR, cache = cacheDir(), install = npmI
 
   if (isLink(link)) unlinkSync(link); // points at an older install, or dangles after the cache was wiped
   symlinkSync(modules, link, 'junction');
-  ignoreLink(link);
   return installed ? 'installed' : 'linked';
 }
 

@@ -7,6 +7,9 @@
 // no loosened build/lint/typecheck scripts and no new error-suppression comments, so a Fix can't pass the
 // build by hiding errors.
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 export const ENV_FILE = /(^|[\\/])\.env(\.[^\\/]*)?$/i;
 export const LINT_TS_CONFIG = /(^|[\\/])(tsconfig[^\\/]*\.json|jsconfig[^\\/]*\.json|\.eslintrc(\.[a-z]+)?|\.eslintignore|eslint\.config\.[cm]?[jt]s|biome\.jsonc?|\.oxlintrc(\.jsonc?)?|oxlint\.jsonc?)$/i;
 export const SUPPRESS = /@ts-(ignore|nocheck|expect-error)|eslint-disable|biome-ignore|oxlint-disable|deno-lint-ignore|tslint:disable|\bnoqa\b|ignoreBuildErrors|ignoreDuringBuilds/;
@@ -218,13 +221,15 @@ export function suppressionAdded(added, removed) {
 
 /**
  * One tool call, reduced by a harness adapter to: a shell `command`, or an edit's `paths` plus the text it
- * `added` / `removed` (when the harness exposes it). Returns the reason to block, or null.
+ * `added` / `removed` (when the harness exposes it). A whole-file write has no `removed`; given the `cwd`, it is
+ * compared against the files on disk. Returns the reason to block, or null.
  */
-export function decide({ command, paths = [], added = '', removed = '' }, fixing) {
+export function decide({ command, paths = [], added = '', removed = '', cwd }, fixing) {
   if (command !== undefined) return commandReason(command);
   if (paths.some(p => ENV_FILE.test(p))) return REASONS.env;
   if (!fixing) return null;
   if (paths.some(p => LINT_TS_CONFIG.test(p))) return REASONS.config;
+  if (!removed && cwd) removed = paths.map(p => { try { return readFileSync(resolve(cwd, p), 'utf8'); } catch { return ''; } }).join('\n');
   const loosened = paths.some(p => PACKAGE_JSON.test(p)) && scriptsLoosened(added, removed);
   if (loosened) return REASONS.scripts(loosened);
   const token = suppressionAdded(added, removed);

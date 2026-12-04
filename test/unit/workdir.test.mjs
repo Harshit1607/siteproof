@@ -113,15 +113,11 @@ test('a working folder from an older siteproof (no .gitignore) is fixed up by pr
 
 // The skill committed inside the project (`npx skills add` defaults to project scope), next to a
 // create-next-app style .gitignore whose `/node_modules` only covers the root.
-function projectInstall(t, { withSkillGitignore }) {
+function projectInstall(t) {
   const files = { '.gitignore': '/node_modules\n/.next/\n', '.agents/skills/siteproof/SKILL.md': '---\nname: siteproof\n---\n' };
   const { dir, root } = repo(t, files);
   const skill = join(root, '.agents', 'skills', 'siteproof');
-  if (withSkillGitignore) {
-    copyFileSync(join(SKILL, '.gitignore'), join(skill, '.gitignore'));
-    git(root, 'add', '-A');
-    git(root, 'commit', '-qm', 'skill gitignore');
-  }
+  copyFileSync(join(SKILL, '.gitignore'), join(skill, '.gitignore'));
   writeFileSync(join(skill, 'package.json'), '{}');
   writeFileSync(join(skill, 'package-lock.json'), '{"v":1}');
   git(root, 'add', '-A');
@@ -132,14 +128,7 @@ function projectInstall(t, { withSkillGitignore }) {
 }
 
 test('project-scoped install: the node_modules link is ignored by the skill\'s .gitignore', (t) => {
-  const root = projectInstall(t, { withSkillGitignore: true });
-  assert.equal(status(root), '');
-  const r = auditThenPreflight(root);
-  assert.equal(r.code, 0, r.out);
-});
-
-test('project-scoped install without the skill\'s .gitignore: setup excludes the link itself', (t) => {
-  const root = projectInstall(t, { withSkillGitignore: false });
+  const root = projectInstall(t);
   assert.equal(status(root), '');
   const r = auditThenPreflight(root);
   assert.equal(r.code, 0, r.out);

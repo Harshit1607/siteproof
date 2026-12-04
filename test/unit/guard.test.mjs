@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decide } from '../../hooks/guard.mjs';
 import { diffViolations } from '../../skills/siteproof/scripts/lib/rules.mjs';
@@ -112,6 +115,16 @@ test('during a fix run: no lint config or suppressions of other linters, no loos
   assert.equal(decide(pkg('"build": "next build && next-sitemap"', '"build": "next build"'), true), null, 'adding a step keeps the gate');
   assert.equal(decide(pkg('"dependencies": { "next-sitemap": "^4" }', '"dependencies": {}'), true), null);
   assert.equal(decide(pkg('"lint": "echo skip"', '"lint": "next lint"'), false), null, 'outside a fix run the user may edit scripts');
+});
+
+test('during a fix run: a whole-file write of package.json is judged against the file on disk', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'siteproof-guard-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, 'package.json'), '{"scripts":{"lint":"next lint --quiet","build":"next build"}}');
+  const write = (content) => ({ tool_name: 'Write', tool_input: { file_path: join(cwd, 'package.json'), content }, cwd });
+  assert.equal(decide(write('{"scripts":{"lint":"next lint --quiet","build":"next build"},"dependencies":{"next-sitemap":"^4"}}'), true), null, 'an existing --quiet is not newly loosened');
+  assert.ok(decide(write('{"scripts":{"lint":"next lint --quiet","build":"next build --no-lint"}}'), true), 'build loosened relative to the file on disk');
+  assert.ok(decide(write('{"scripts":{"lint":"next lint --quiet"}}'), true), 'build script dropped');
 });
 
 test('commit gate: loosened scripts and other linters\' suppressions fail the build step too', () => {

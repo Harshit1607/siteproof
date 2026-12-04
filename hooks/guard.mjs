@@ -27,9 +27,9 @@ export function normalize(tool, input = {}) {
   };
 }
 
-export function decide({ tool_name: tool, tool_input: input = {} }, fixing) {
+export function decide({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }, fixing) {
   const call = normalize(tool, input);
-  return call ? decideCall(call, fixing) : null;
+  return call ? decideCall({ ...call, cwd }, fixing) : null;
 }
 
 export function isFixing(cwd) {

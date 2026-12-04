@@ -46,6 +46,7 @@ export default function siteproof(pi: ExtensionAPI): void {
 	pi.on("tool_call", async (event, ctx) => {
 		const tool = event.toolName ?? "";
 		const input = event.input ?? {};
+		const cwd = ctx?.cwd ?? process.cwd();
 		let reason: string | null;
 		if (SHELL_TOOLS[tool]) {
 			reason = decide({ command: String(input.command ?? "") }, false);
@@ -59,8 +60,9 @@ export default function siteproof(pi: ExtensionAPI): void {
 					paths,
 					added: strings(input.content, input.newText, input.new_string, ...edits.map(e => e.newText ?? e.new_string)).join("\n"),
 					removed: strings(input.oldText, input.old_string, ...edits.map(e => e.oldText ?? e.old_string)).join("\n"),
+					cwd,
 				},
-				isFixing(ctx?.cwd ?? process.cwd()),
+				isFixing(cwd),
 			);
 		}
 		return reason ? { block: true, reason } : undefined;
