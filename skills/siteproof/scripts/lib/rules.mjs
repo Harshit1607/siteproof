@@ -29,13 +29,26 @@ export const REASONS = {
 // --- shell commands ---
 
 /** Simple commands of a command line: split outside quotes at ; & && || | newlines, and the edges of
- * subshells and command substitutions ( ) ` so `(git push -f)` and `$(…)` are read too. */
+ * subshells and command substitutions ( ) ` so `(git push -f)` and `$(…)` are read too. Substitutions inside
+ * double quotes run as well (`echo "$(wrangler deploy)"`), so they are read as commands of their own. */
 export function splitCommands(line) {
   const out = [];
   let cur = '', q = null;
   const s = String(line ?? '');
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
+    if (q === '"' && (c === '`' || c === '$' && s[i + 1] === '(')) {
+      let j = c === '`' ? i + 1 : i + 2, depth = 1;
+      const start = j;
+      for (; j < s.length; j++) {
+        if (c === '`' ? s[j] === '`' : s[j] === ')' && --depth === 0) break;
+        if (c === '$' && s[j] === '(') depth++;
+      }
+      out.push(...splitCommands(s.slice(start, j)));
+      cur += s.slice(i, j + 1);
+      i = j;
+      continue;
+    }
     if (q) { cur += c; if (c === q) q = null; else if (c === '\\' && q === '"' && i + 1 < s.length) cur += s[++i]; continue; }
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
     if (c === '\\' && i + 1 < s.length) { cur += c + s[++i]; continue; }
