@@ -93,6 +93,9 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'infisical run --command "wrangler deploy"', 'doppler run --command="npm run deploy"', 'npx concurrently "wrangler deploy"',
     'watch -n 60 wrangler deploy', 'npx dotenvx run -f .env.prod wrangler deploy', 'ssh host wrangler deploy', 'ssh host "git push -f"',
     'command vercel --prod', 'ssh host vercel deploy', 'npx concurrently "vercel --prod"',
+    'ssh host /usr/local/bin/wrangler deploy', 'doppler run -- ./node_modules/.bin/wrangler deploy', 'watch -n 60 node_modules/.bin/wrangler deploy',
+    'ssh host "./node_modules/.bin/wrangler deploy"', 'node -e "require(\'child_process\').execSync(\'wrangler deploy\')"',
+    'node scripts/release.mjs -- wrangler deploy',
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'wrangler dev', 'wrangler versions list', 'npx opennextjs-cloudflare build', 'opennextjs-cloudflare preview', 'vercel dev', 'vercel env pull',
@@ -101,7 +104,8 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'pnpm wrangler dev', 'pnpm exec wrangler versions list', 'doppler run -- wrangler dev', 'npm run build -- --prod', 'npx concurrently "next dev" "wrangler dev"', 'ssh host ls', 'pnpm add -D wrangler',
     'node S/proof.mjs undo seo:x --reason cannot-apply --detail "redirects live in the vercel dashboard"',
     'find . -name "*.tsx" -exec grep -l vercel {} +', 'npm install -D vercel', 'pnpm add vercel', 'which vercel', 'npx which vercel',
-    'npm view vercel version', "sed -i 's/vercel deploy/x/' README.md", 'gh pr create --title "Speed: fix vercel analytics"', 'command -v vercel', 'yarn --version', 'timeout 60 wrangler dev',
+    'npm view vercel version',
+    ...['a firebase deploy', 'a netlify deploy', 'a fly deploy', 'railway up', 'gcloud run deploy'].map(d => `node S/proof.mjs undo seo:x --reason cannot-apply --detail "needs ${d} to take effect"`), "sed -i 's/vercel deploy/x/' README.md", 'gh pr create --title "Speed: fix vercel analytics"', 'command -v vercel', 'yarn --version', 'timeout 60 wrangler dev',
   ]) assert.equal(decide(bash(c), false), null, c);
 });
 

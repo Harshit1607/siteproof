@@ -171,16 +171,18 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'pow
 // `watch …`, `concurrently "…"`), so they are searched for a deploy or force push, unless it only prints or reads them.
 const DEPLOY_TOOLS = new Set(['wrangler', 'opennextjs-cloudflare', 'vercel', 'netlify', 'ntl', 'firebase', 'fly', 'flyctl', 'gcloud', 'amplify', 'railway']);
 const NO_EXEC = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'less', 'more', 'head', 'tail', 'ls', 'cd', 'mkdir', 'touch', 'rm', 'test', 'Write-Output', 'Write-Host', 'Select-String', 'Get-Content']);
+// siteproof's own scripts (`node S/proof.mjs undo … --detail "…"`) only record their arguments.
+const SITEPROOF_SCRIPT = /(^|[\\/])(proof|plan|ship|git|measure|screenshot|setup|checks[\\/]run)\.mjs$/;
 
-// `strict`: a command line found among another program's arguments (prose, a sed expression, …): a path
-// there is an argument, not a program, and only an explicit deploy counts.
-const isPath = (w) => /[\\/]/.test(w);
+// `strict`: a command line found among another program's arguments (prose, a sed expression, …): only an
+// explicit deploy counts.
 function programReason(ws, i, strict = false) {
   if (i >= ws.length) return null;
+  // A quoted command line in the program position: `execSync('wrangler deploy')` once split at the parentheses.
+  if (/\s/.test(ws[i])) { const r = commandReason(ws[i], true); if (r) return r; }
   const t = tool(ws[i]);
-  const named = !(strict && isPath(ws[i]));
-  if (named && t === 'git' && forcePush(ws, i)) return REASONS.force;
-  if (named && deploy(ws, i, strict)) return REASONS.deploy;
+  if (t === 'git' && forcePush(ws, i)) return REASONS.force;
+  if (deploy(ws, i, strict)) return REASONS.deploy;
   // A command line run by another program: `bash -c "…"`, `powershell -Command …`, `cmd /c …`, `eval "…"`.
   if (t === 'eval') return commandReason(ws.slice(i + 1).join(' '), strict);
   if (SHELLS.has(t)) {
@@ -190,8 +192,8 @@ function programReason(ws, i, strict = false) {
   // `pnpm wrangler deploy`, `yarn vercel --prod`: a package manager running a local bin.
   if (PACKAGE_MANAGERS.includes(t)) return programReason(ws, pmCommandIndex(ws, i), strict);
   if (t === 'git' || t === 'eval' || SHELLS.has(t) || DEPLOY_TOOLS.has(t) || NO_EXEC.has(t) || NO_EXEC.has(ws[i])) return null;
+  if (t === 'node' && SITEPROOF_SCRIPT.test(ws[i + 1] ?? '')) return null;
   for (let j = i + 1; j < ws.length; j++) {
-    if (isPath(ws[j])) continue;
     if (tool(ws[j]) === 'git' && forcePush(ws, j)) return REASONS.force;
     if (deploy(ws, j, true)) return REASONS.deploy;
     if (/\s/.test(ws[j])) { const r = commandReason(ws[j].replace(/^-[^=\s]*=/, ''), true); if (r) return r; }
