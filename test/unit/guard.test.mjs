@@ -75,7 +75,7 @@ test('force pushes are caught with git options before push, and only in the push
   ]) assert.ok(decide(bash(c), false), c);
   for (const c of [
     'git push origin main && rm -rf .next', 'git push -u origin siteproof/2026-09-22 | tee push.log', 'git fetch -f origin',
-    'git log --format=%H -n 1', 'git commit -m "no force push here: git push -f is blocked"', 'rm -rf node_modules; git push',
+    'git log --format=%H -n 1', 'rm -rf node_modules; git push',
   ]) assert.equal(decide(bash(c), false), null, c);
 });
 
@@ -109,20 +109,30 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'pnpm wrangler dev', 'pnpm exec wrangler versions list', 'doppler run -- wrangler dev', 'npm run build -- --prod', 'npx concurrently "next dev" "wrangler dev"', 'ssh host ls', 'pnpm add -D wrangler',
     'node S/proof.mjs undo seo:x --reason cannot-apply --detail "redirects live in the vercel dashboard"',
     'find . -name "*.tsx" -exec grep -l vercel {} +', 'npm install -D vercel', 'pnpm add vercel', 'which vercel', 'npx which vercel',
-    'npm view vercel version', "echo '$(wrangler deploy)'", 'echo "\\$(wrangler deploy)"',
+    'npm view vercel version', "echo '$(vercel --prod)'", 'echo "\\$(vercel --prod)"',
     ...['a firebase deploy', 'a netlify deploy', 'a fly deploy', 'railway up', 'gcloud run deploy'].map(d => `node S/proof.mjs undo seo:x --reason cannot-apply --detail "needs ${d} to take effect"`), "sed -i 's/vercel deploy/x/' README.md", 'gh pr create --title "Speed: fix vercel analytics"', 'command -v vercel', 'yarn --version', 'timeout 60 wrangler dev',
   ]) assert.equal(decide(bash(c), false), null, c);
 });
 
+test('the base rules still hold underneath: their deploy and force-push phrases block anywhere', () => {
+  for (const c of [
+    'git commit -m "Document how to run wrangler deploy"', 'git commit -m "no force push here: git push -f is blocked"',
+    'git -C app push -f origin main', 'echo wrangler deploy | bash', 'echo git push -f origin main | sh',
+    "git commit -F - <<'EOF'\nrun npm run deploy after merging\nEOF",
+  ]) assert.ok(decide(bash(c), false), c);
+  assert.equal(decide(bash('git push origin main && rm -rf .next'), false), null);
+});
+
 test('heredoc bodies are data: commit and PR messages may mention deploys', () => {
-  const body = "Document how to run wrangler deploy\nDon't git push --force; vercel deploy is the user's call\n";
+  const body = "Document how to run vercel deploy\nDon't push; netlify deploy is the user's call\n";
   for (const c of [
     `git commit -m "$(cat <<'EOF'\n${body}EOF\n)"`,
     `gh pr create --title x --body "$(cat <<'EOF'\n${body}EOF\n)"`,
     `cat <<-"EOF" > notes.md\n${body}\tEOF`,
     `cat <<EOF > notes.md\n${body}EOF`,
     `git commit -F - <<'EOF'\n${body}EOF`, `cat <<'EOF' | tee notes.md > /dev/null\n${body}EOF`,
-    'echo "deploy with vercel --prod" | grep vercel', 'echo "wrangler deploy" > notes.md; bash setup.sh', 'echo "wrangler deploy" || bash', `tee notes.md <<'EOF'\n${body}EOF`,
+    'echo "deploy with vercel --prod" | grep vercel', 'echo "vercel --prod" > notes.md; bash setup.sh', 'echo "vercel --prod" || bash',
+    'cat <<EOF | grep "a|b"\ndeploy notes: vercel --prod\nEOF', `tee notes.md <<'EOF'\n${body}EOF`,
   ]) assert.equal(decide(bash(c), false), null, c);
   assert.ok(decide(bash(`git commit -m "$(cat <<'EOF'\nmsg\nEOF\n)" && wrangler deploy`), false), 'a command after the heredoc still counts');
 });

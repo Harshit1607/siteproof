@@ -43,7 +43,8 @@ export function splitCommands(line) {
   let cur = '', q = null, piped = false;
   const s = String(line ?? '').replace(HEREDOC, (all, head, quote, _d, rest, body, at, text) => {
     const owner = program(text.slice(0, at).split(/[;&|\n()`]/).pop());
-    const after = rest.split(/[;&]|\|\|/)[0].split('|').slice(1).map(program);
+    const after = [];
+    for (const [k, p] of splitCommands(rest).entries()) { if (p.piped) after.push(program(p.cmd)); else if (k) break; }
     if (![owner, ...after].every(readsOnly)) return all;
     return head + (quote ? '' : (body.match(/\$\([^)]*\)|`[^`]*`/g) ?? []).join('\n'));
   });
@@ -232,9 +233,25 @@ function programReason(ws, i, strict = false) {
   return null;
 }
 
+// The floor: whatever the parsing below makes of a command line, these always block, prose included.
+const DEPLOY_ANYWHERE = /\bwrangler(\.cmd)?\s+(deploy|publish)\b|\bopennextjs-cloudflare\s+deploy\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?deploy\b/;
+const FORCE_FLAG = /(\s--force(-with-lease|-if-includes)?\b|\s-[a-zA-Z]*f\b|\s\+\S+)/;
+// Pieces of a command line between ; & | and newlines outside quotes.
+function segments(line) {
+  const out = [];
+  let cur = '', q = null;
+  for (const c of line) {
+    if (q) { if (c === q) q = null; } else if (c === '"' || c === "'") q = c; else if (';&|\n'.includes(c)) { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  return [...out, cur];
+}
+
 export function commandReason(command, strict = false) {
   const c = String(command ?? '');
   if (ENV_WRITE.test(c)) return 'siteproof blocks writes to .env files (secrets).';
+  if (DEPLOY_ANYWHERE.test(c)) return REASONS.deploy;
+  if (segments(c).some(p => /\bgit\s+push\b/.test(p) && FORCE_FLAG.test(p))) return REASONS.force;
   let stages = [];
   for (const { cmd, piped } of splitCommands(c)) {
     const ws = words(cmd);
