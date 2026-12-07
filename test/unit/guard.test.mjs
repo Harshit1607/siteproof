@@ -110,7 +110,8 @@ test('deploys to the common hosts are blocked; their non-deploy commands are not
     'node S/proof.mjs undo seo:x --reason cannot-apply --detail "redirects live in the vercel dashboard"',
     'find . -name "*.tsx" -exec grep -l vercel {} +', 'npm install -D vercel', 'pnpm add vercel', 'which vercel', 'npx which vercel',
     'npm view vercel version', "echo '$(vercel --prod)'", 'echo "\\$(vercel --prod)"',
-    ...['a firebase deploy', 'a netlify deploy', 'a fly deploy', 'railway up', 'gcloud run deploy'].map(d => `node S/proof.mjs undo seo:x --reason cannot-apply --detail "needs ${d} to take effect"`), "sed -i 's/vercel deploy/x/' README.md", 'gh pr create --title "Speed: fix vercel analytics"', 'command -v vercel', 'yarn --version', 'timeout 60 wrangler dev',
+    ...['a firebase deploy', 'a netlify deploy', 'a fly deploy', 'railway up', 'gcloud run deploy'].map(d => `node S/proof.mjs undo seo:x --reason cannot-apply --detail "needs ${d} to take effect"`), "sed -i 's/vercel deploy/x/' README.md", 'gh pr create --title "Speed: fix vercel analytics"',
+    'gh pr create --title x --body "Run vercel deploy after merge"', 'gh issue comment 3 --body "needs a netlify deploy"','command -v vercel', 'yarn --version', 'timeout 60 wrangler dev',
   ]) assert.equal(decide(bash(c), false), null, c);
 });
 

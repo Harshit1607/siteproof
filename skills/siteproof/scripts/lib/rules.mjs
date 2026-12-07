@@ -223,7 +223,7 @@ function programReason(ws, i, strict = false) {
   }
   // `pnpm wrangler deploy`, `yarn vercel --prod`: a package manager running a local bin.
   if (PACKAGE_MANAGERS.includes(t)) return programReason(ws, pmCommandIndex(ws, i), strict);
-  if (t === 'git' || t === 'eval' || SHELLS.has(t) || DEPLOY_TOOLS.has(t) || NO_EXEC.has(t) || NO_EXEC.has(ws[i])) return null;
+  if (t === 'git' || t === 'gh' || t === 'eval' || SHELLS.has(t) || DEPLOY_TOOLS.has(t) || NO_EXEC.has(t) || NO_EXEC.has(ws[i])) return null;
   if (t === 'node' && SITEPROOF_SCRIPT.test(ws[i + 1] ?? '')) return null;
   for (let j = i + 1; j < ws.length; j++) {
     if (tool(ws[j]) === 'git' && forcePush(ws, j)) return REASONS.force;
