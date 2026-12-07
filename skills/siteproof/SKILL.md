@@ -54,9 +54,9 @@ Each role gets an **envelope**: the fields its brief lists, always including `SK
 ## 4. Rules for every step
 
 - Run scripts from the project root: `node "<SKILL_DIR>/scripts/<script>"`.
-- The audit never edits the project. siteproof only writes inside `./siteproof/`, which is ignored through `.git/info/exclude`.
+- The audit never edits the project. siteproof only writes inside `./siteproof/`, which ignores itself through its own `.gitignore`.
 - Never deploy, force-push, stash, reset or discard the user's work, and never edit `.env*` files.
-- During a fix, never change lint/TypeScript config or add `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, `ignoreBuildErrors` or `ignoreDuringBuilds` to get a build through. `proof.mjs build` rejects any Fix commit that does. Some agents also block these edits as they happen.
+- During a fix, never change lint/TypeScript config, loosen the `build`/`lint`/`typecheck` scripts, or add `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, `biome-ignore`, `oxlint-disable`, `ignoreBuildErrors` or `ignoreDuringBuilds` to get a build through. `proof.mjs build` rejects any Fix commit that does. Some agents also block these edits as they happen.
 
 ## 5. Run the workflow
 

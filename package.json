@@ -15,8 +15,8 @@
   },
   "scripts": {
     "setup": "node skills/siteproof/scripts/setup.mjs",
-    "test": "node --test \"test/unit/*.test.mjs\"",
-    "test:int": "node --test --test-concurrency=1 \"test/integration/*.test.mjs\"",
+    "test": "node test/run.mjs unit",
+    "test:int": "node test/run.mjs integration --test-concurrency=1",
     "fixture": "cd test/fixture-site && pnpm install && pnpm build",
     "test:e2e": "node test/e2e/fix-pipeline.mjs"
   }

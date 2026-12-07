@@ -1,5 +1,4 @@
 // Shared page access for the checks. One Chromium, JS on and JS off contexts, snapshots cached per URL.
-import { chromium } from 'playwright';
 
 export const UA = 'Mozilla/5.0 (compatible; siteproof/0.1)';
 
@@ -10,6 +9,7 @@ export const UA = 'Mozilla/5.0 (compatible; siteproof/0.1)';
 export async function createContext(base, { siteOrigin, maxPages = 15 } = {}) {
   const origin = new URL(base).origin;
   const origins = new Set([origin, siteOrigin && new URL(siteOrigin).origin].filter(Boolean));
+  const { chromium } = await import('playwright'); // lazy: the pure helpers below work before setup
   const browser = await chromium.launch();
   const ctxOn = await browser.newContext({ userAgent: UA, viewport: { width: 1366, height: 900 } });
   const ctxOff = await browser.newContext({ userAgent: UA, viewport: { width: 1366, height: 900 }, javaScriptEnabled: false });

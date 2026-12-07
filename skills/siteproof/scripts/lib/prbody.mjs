@@ -1,11 +1,13 @@
 // Pure: the PR body is the proof document a reviewer can trust without checking out the branch.
 import { fmt } from './decide.mjs';
+import { FILED_REASONS } from './issues.mjs';
 
 const REASON_LABEL = {
   'deferred': 'unticked in the Plan',
   'failed-proof': 'failed its Proof',
   'broke-build': 'broke the build',
   'changes-ui': 'changed the UI',
+  'cannot-apply': 'could not be applied as described',
   'content': 'content change (suggestion only)',
   'covered': 'already done by another Fix in this PR',
 };
@@ -23,7 +25,7 @@ export function renderPrBody({ run, fixes, prod, prodChecks, filed = {}, shots =
   const byKey = new Map(fixes.map(f => [f.key, f]));
   const outcome = (k) => run.fixes[k] ?? {};
   const kept = fixes.filter(f => outcome(f.key).status === 'kept');
-  const dropped = fixes.filter(f => f.content || ['deferred', 'failed-proof', 'broke-build', 'changes-ui', 'covered'].includes(outcome(f.key).status));
+  const dropped = fixes.filter(f => f.content || [...FILED_REASONS, 'covered'].includes(outcome(f.key).status));
   const L = [];
 
   L.push(`siteproof applied **${kept.length} proven Fix${kept.length === 1 ? '' : 'es'}** to \`${run.baseBranch}\` ` +

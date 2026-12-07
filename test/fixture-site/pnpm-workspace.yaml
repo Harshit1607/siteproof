@@ -1,0 +1,10 @@
+# Dependencies allowed to run install scripts. pnpm 10 reads onlyBuiltDependencies; pnpm 11+ no longer reads
+# the "pnpm" field in package.json nor this list, and wants allowBuilds instead. Both are kept so any pnpm works.
+onlyBuiltDependencies:
+  - esbuild
+  - sharp
+  - workerd
+allowBuilds:
+  esbuild: true
+  sharp: true
+  workerd: true

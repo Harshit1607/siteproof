@@ -26,6 +26,6 @@ The build/lint/typecheck failed after your commit, or the commit broke siteproof
 ## Never
 
 - Touch files outside what the Fix needs; reformat unrelated code; add dependencies unless the Fix's `detail` says so.
-- Edit `.env*` files, lint/TypeScript config, or add `@ts-ignore` / `@ts-nocheck` / `eslint-disable` / `ignoreBuildErrors` / `ignoreDuringBuilds` to get past errors (`proof.mjs build` rejects the commit; some agents block the edit outright).
+- Edit `.env*` files, lint/TypeScript config (including `.eslintignore` and `jsconfig.json`), loosen the `build`/`lint`/`typecheck` scripts in `package.json`, or add `@ts-ignore` / `@ts-nocheck` / `eslint-disable` / `biome-ignore` / `oxlint-disable` / `ignoreBuildErrors` / `ignoreDuringBuilds` to get past errors (`proof.mjs build` rejects the commit; some agents block the edit outright).
 - Rewrite copy: headings, paragraphs and brand wording stay word-for-word. Moving existing copy from a client component to a server component is fine; changing it is not.
 - Push, deploy, stash, reset, rebase or amend any commit other than your own.

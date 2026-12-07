@@ -54,8 +54,8 @@ test('screenshots: identical builds ≈ 0 diff; a CSS change gives a positive di
   const pages = ['/', '/about'];
   await capture(preview.url, pages, join(dir, 'a'), { hideSelectors: ['#clock'] });
   await capture(preview.url, pages, join(dir, 'b'), { hideSelectors: ['#clock'] });
-  for (const r of compare(join(dir, 'a'), join(dir, 'b'), join(dir, 'd'))) assert.ok(r.ratio < 0.001, `${r.name} ${r.ratio}`);
+  for (const r of await compare(join(dir, 'a'), join(dir, 'b'), join(dir, 'd'))) assert.ok(r.ratio < 0.001, `${r.name} ${r.ratio}`);
   await capture(preview.url, pages, join(dir, 'c'), { hideSelectors: ['#clock', 'h1', 'p'] }); // deliberate CSS change
-  const changed = compare(join(dir, 'a'), join(dir, 'c'), join(dir, 'e'));
+  const changed = await compare(join(dir, 'a'), join(dir, 'c'), join(dir, 'e'));
   assert.ok(changed.every(r => r.ratio > 0.005), JSON.stringify(changed.map(r => [r.name, r.ratio])));
 });

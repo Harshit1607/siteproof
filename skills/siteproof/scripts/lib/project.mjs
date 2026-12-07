@@ -14,16 +14,15 @@ export function writeJson(file, data) {
   writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
 }
 
-// Working folder, ignored via .git/info/exclude so the audit never dirties the tree.
+// Working folder. It ignores itself (a `.gitignore` of `*` inside it), so the audit never dirties the tree
+// wherever the project sits: a linked worktree (whose info/exclude is not where --git-dir points), an app
+// in a monorepo subfolder (where a root-anchored /siteproof/ pattern doesn't match), or a plain repo.
 export function initWorkdir() {
   mkdirSync(wd('audit'), { recursive: true });
-  const gitDir = git(['rev-parse', '--git-dir']);
-  if (gitDir.code !== 0) return { ignored: false, note: 'not a git repo' };
-  const exclude = join(gitDir.stdout.trim(), 'info', 'exclude');
-  mkdirSync(join(exclude, '..'), { recursive: true });
-  const cur = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-  if (!/^\/?siteproof\/?$/m.test(cur)) appendFileSync(exclude, `${cur && !cur.endsWith('\n') ? '\n' : ''}/${DIR}/\n`);
-  return { ignored: true, file: exclude };
+  const ignore = wd('.gitignore');
+  if (!existsSync(ignore)) writeFileSync(ignore, '# siteproof working folder: never committed\n*\n');
+  if (git(['rev-parse', '--is-inside-work-tree']).code !== 0) return { ignored: false, note: 'not a git repo' };
+  return { ignored: true, file: ignore };
 }
 
 export function sh(cmd, { quiet = false, cwd, env } = {}) {

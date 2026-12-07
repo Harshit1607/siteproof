@@ -6,15 +6,20 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from 
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
-import pixelmatch from 'pixelmatch';
-import { PNG } from 'pngjs';
+
+// Loaded on first use, not at the top, so importing this module (and the unit tests) works before setup.
+let imageDeps;
+async function images() {
+  imageDeps ??= Promise.all([import('pngjs'), import('pixelmatch')]).then(([png, pm]) => ({ PNG: png.PNG ?? png.default.PNG, pixelmatch: pm.default }));
+  return imageDeps;
+}
 
 export const WIDTHS = [390, 1440];
 export const shotName = (path, width) => `${path === '/' ? 'home' : path.replace(/^\/|\/$/g, '').replace(/[^a-z0-9._-]+/gi, '_')}@${width}.png`;
 
 export async function capture(baseUrl, pages, outDir, { hideSelectors = [] } = {}) {
   mkdirSync(outDir, { recursive: true });
+  const { chromium } = await import('playwright');
   const browser = await chromium.launch();
   const files = [];
   try {
@@ -46,7 +51,7 @@ export async function capture(baseUrl, pages, outDir, { hideSelectors = [] } = {
 }
 
 // Pad to a common size; pixels outside either image count as different.
-function pad(png, w, h) {
+function pad(PNG, png, w, h) {
   if (png.width === w && png.height === h) return png.data;
   const out = new PNG({ width: w, height: h });
   out.data.fill(0);
@@ -54,34 +59,37 @@ function pad(png, w, h) {
   return out.data;
 }
 
-export function diffImages(beforeFile, afterFile, diffFile) {
+export async function diffImages(beforeFile, afterFile, diffFile) {
+  const { PNG, pixelmatch } = await images();
   const a = PNG.sync.read(readFileSync(beforeFile));
   const b = PNG.sync.read(readFileSync(afterFile));
   const w = Math.max(a.width, b.width), h = Math.max(a.height, b.height);
   const diff = new PNG({ width: w, height: h });
-  const n = pixelmatch(pad(a, w, h), pad(b, w, h), diff.data, w, h, { threshold: 0.1 });
+  const n = pixelmatch(pad(PNG, a, w, h), pad(PNG, b, w, h), diff.data, w, h, { threshold: 0.1 });
   if (diffFile) writeFileSync(diffFile, PNG.sync.write(diff));
   return n / (w * h);
 }
 
-export function compare(beforeDir, afterDir, outDir) {
+export async function compare(beforeDir, afterDir, outDir) {
   mkdirSync(outDir, { recursive: true });
-  return readdirSync(beforeDir).filter(f => f.endsWith('.png')).map(name => {
+  const out = [];
+  for (const name of readdirSync(beforeDir).filter(f => f.endsWith('.png'))) {
     const after = join(afterDir, name);
-    if (!existsSync(after)) return { name, ratio: 1, missing: true };
+    if (!existsSync(after)) { out.push({ name, ratio: 1, missing: true }); continue; }
     const diff = join(outDir, name);
-    return { name, ratio: diffImages(join(beforeDir, name), after, diff), before: join(beforeDir, name), after, diff };
-  });
+    out.push({ name, ratio: await diffImages(join(beforeDir, name), after, diff), before: join(beforeDir, name), after, diff });
+  }
+  return out;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { pages: { type: 'string' }, out: { type: 'string' }, hide: { type: 'string' } } });
   const [cmd, a, b] = positionals;
   if (cmd === 'capture' && a && values.out) {
     const files = await capture(a, (values.pages ?? '/').split(','), values.out, { hideSelectors: values.hide ? values.hide.split(',') : [] });
     console.log(JSON.stringify(files, null, 2));
   } else if (cmd === 'compare' && a && b && values.out) {
-    console.log(JSON.stringify(compare(a, b, values.out), null, 2));
+    console.log(JSON.stringify(await compare(a, b, values.out), null, 2));
   } else {
     console.error('usage: screenshot.mjs capture <url> --pages /,/about --out dir [--hide sel,sel] | compare <beforeDir> <afterDir> --out dir');
     process.exit(64);

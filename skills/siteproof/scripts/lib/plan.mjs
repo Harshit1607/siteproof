@@ -14,6 +14,8 @@ export function validateFix(f) {
   need(f.key?.startsWith(f.area?.toLowerCase() + ':'), 'key prefix must match area');
   need(typeof f.title === 'string' && f.title, 'title required');
   need(typeof f.why === 'string' && f.why, 'why (evidence) required');
+  // The Plan row is read back by its key's code span; a backtick in the text before it can shift that.
+  need(!/`/.test(`${f.title ?? ''}${f.why ?? ''}`), 'title and why must not contain backticks');
   need(Number.isInteger(f.impact) && f.impact >= 1 && f.impact <= 5, 'impact 1–5');
   need(['S', 'M', 'L'].includes(f.effort), 'effort S/M/L');
   need(typeof f.confidence === 'number' && f.confidence >= 0.5 && f.confidence <= 1, 'confidence 0.5–1');
@@ -68,13 +70,18 @@ export function renderPlan({ url, date, prod, fixes, failingChecks = [] }) {
   ].join('\n');
 }
 
+// A row's key is its last code span: the title and why come first and may quote other keys.
+const rowKey = (line) => [...line.matchAll(/`([^`]+)`/g)].map(x => x[1]).filter(k => KEY_RE.test(k)).pop();
+// The row's own risk, from the metadata after the title and why.
+const rowRisk = (line) => [...line.matchAll(/· risk (\w+) ·/g)].pop()?.[1];
+
 // { key: ticked } for every checkbox row in the Plan.
 export function readTicks(md) {
   const ticks = {};
   for (const line of md.split(/\r?\n/)) {
     const m = line.match(/^- \[([ xX])\] /);
     if (!m) continue;
-    const key = [...line.matchAll(/`([^`]+)`/g)].map(x => x[1]).find(k => KEY_RE.test(k));
+    const key = rowKey(line);
     if (key) ticks[key] = m[1] !== ' ';
   }
   return ticks;
@@ -87,9 +94,11 @@ export function selected(md, fixes) {
   return Object.keys(ticks).filter(k => ticks[k] && byKey.get(k) && !byKey.get(k).content).map(k => byKey.get(k));
 }
 
+// Every appliable Fix that isn't ticked, including one whose row was deleted or can't be read: it is
+// filed as deferred rather than silently dropped.
 export function unselected(md, fixes) {
   const ticks = readTicks(md);
-  return fixes.filter(f => !f.content && ticks[f.key] === false);
+  return fixes.filter(f => !f.content && ticks[f.key] !== true);
 }
 
 /**
@@ -100,9 +109,9 @@ export function applyShortcut(md, opts) {
   const keys = Object.keys(readTicks(md)); // Plan order = rank order
   const risk = {};
   for (const line of md.split(/\r?\n/)) {
-    const k = [...line.matchAll(/`([^`]+)`/g)].map(x => x[1]).find(x => KEY_RE.test(x));
-    const r = line.match(/· risk (\w+) ·/);
-    if (k && r) risk[k] = r[1];
+    const k = rowKey(line);
+    const r = rowRisk(line);
+    if (k && r) risk[k] = r;
   }
   const want = new Set(keys.filter((k, i) => {
     if (opts.none) return false;
@@ -114,7 +123,7 @@ export function applyShortcut(md, opts) {
   return md.split(/(\r?\n)/).map(line => {
     const m = line.match(/^- \[([ xX])\] /);
     if (!m) return line;
-    const k = [...line.matchAll(/`([^`]+)`/g)].map(x => x[1]).find(x => KEY_RE.test(x));
+    const k = rowKey(line);
     return k ? line.replace(/^- \[[ xX]\]/, `- [${want.has(k) ? 'x' : ' '}]`) : line;
   }).join('');
 }

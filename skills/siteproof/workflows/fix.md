@@ -30,7 +30,7 @@ Before this: SKILL.md §1–2 (find `SKILL_DIR`, run setup). Below, `S` means `<
       SCRIPTS: <S>
       PROJECT: <absolute project root>
       ```
-      If the fixer answers `CANNOT_APPLY: <reason>`, run `node "S/proof.mjs" undo <key> --reason deferred --detail "<reason>"` and continue with the next Fix.
+      If the fixer answers `CANNOT_APPLY: <reason>`, run `node "S/proof.mjs" undo <key> --reason cannot-apply --detail "<reason>"` and continue with the next Fix.
       If it answers `ALREADY_DONE: <what covers it>`, an earlier Fix already made that change: run `node "S/proof.mjs" undo <key> --reason covered --detail "<what covers it>"` and continue. A `covered` Fix gets no issue — the problem is gone on this branch.
    2. `node "S/proof.mjs" build <key>`. It first checks the Fix commit against siteproof's rules (step `rules`), then runs build, lint and typecheck.
       - Exit 3: the fixer didn't commit with the `Siteproof-Fix: <key>` trailer. Send it back to the fixer (a follow-up) to commit properly, then re-run build.
@@ -42,7 +42,7 @@ Before this: SKILL.md §1–2 (find `SKILL_DIR`, run setup). Below, `S` means `<
 6. **UI check.** `node "S/proof.mjs" ui`. Screenshots at 390px and 1440px of the homepage, one page per route type and every page a kept Fix touched, compared with the Baseline. A page that differs beyond the threshold is traced to the Fix responsible (bisect), which is undone (`changes-ui`, images kept); the other Fixes still ship. It ends with final Lighthouse + checks for the PR.
 
 7. **Ship.**
-   - `node "S/ship.mjs" issues`: a single issue containing every Deferred Fix (unticked, failed-proof, broke-build, changes-ui, content), deduped by Fix keys.
+   - `node "S/ship.mjs" issues`: a single issue containing every Deferred Fix (unticked, failed-proof, broke-build, changes-ui, cannot-apply, content), deduped by Fix keys.
    - If at least one Fix was kept: `node "S/ship.mjs" pr`. Otherwise tell the user no Fix survived Proof and no PR was opened.
    - `node "S/git.mjs" done`.
    Without a GitHub remote both steps run dry: they write `siteproof/issues/deferred-fixes.md` and `siteproof/pr-body.md` and send nothing.

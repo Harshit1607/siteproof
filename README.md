@@ -30,7 +30,7 @@ Agents that can run subagents get one per role (auditors, planner, fixer). Agent
 
 From a clone: `claude --plugin-dir /path/to/siteproof`, `omp plugin marketplace add /path/to/siteproof`, or `npx skills add /path/to/siteproof`.
 
-Needs Node 20+, npm, git, and Chrome/Chromium (Lighthouse uses installed Chrome, falling back to Playwright's). No Python. `gh` (logged in) is only needed to file issues and open the PR; without a GitHub remote siteproof runs dry and writes `siteproof/pr-body.md` and `siteproof/issues/deferred-fixes.md` instead.
+Needs Node 20+, npm, git, and Chrome/Chromium (Lighthouse uses installed Chrome, falling back to Playwright's; set `SITEPROOF_CHROME` to a browser binary to choose one. Under WSL the Windows Chrome is skipped). No Python. `gh` (logged in) is only needed to file issues and open the PR; without a GitHub remote siteproof runs dry and writes `siteproof/pr-body.md` and `siteproof/issues/deferred-fixes.md` instead.
 
 ## How it proves things
 
@@ -81,17 +81,17 @@ Defaults: `preview` script if present (else `start`), port 8787 when it runs Ope
 
 ## Safety
 
-- The audit never edits the project; `siteproof/` is ignored through `.git/info/exclude`, so the tree stays clean.
+- The audit never edits the project; `siteproof/` ignores itself (it holds a `.gitignore` of `*`), so the tree stays clean, in a linked worktree or a monorepo subfolder too.
 - The fix refuses to start on a dirty tree and never stashes; old siteproof branches/PRs are warned about, never deleted.
 - Only the fixer role edits project files. siteproof's own scripts never deploy and never force-push; `ship.mjs pr` pushes its branch once, normally.
-- **In every agent:** `proof.mjs build` checks each Fix commit before building it. A commit that touches `.env*` or lint/TypeScript config, or adds `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error`/`eslint-disable`/`ignoreBuildErrors`/`ignoreDuringBuilds`, fails the build step and gets one repair before it's undone.
-- **Where the agent has hooks,** tool calls are also blocked before they run: `.env*` edits and writes, `wrangler deploy`/deploy scripts and force pushes always, lint/TS config edits and suppressions during a fix run. Claude Code, Codex and Copilot run [`hooks/guard.mjs`](hooks/guard.mjs); omp and pi load [`extensions/siteproof.ts`](extensions/siteproof.ts). Both use the rules in [`skills/siteproof/scripts/lib/rules.mjs`](skills/siteproof/scripts/lib/rules.mjs), the same ones the build step applies.
+- **In every agent:** `proof.mjs build` checks each Fix commit before building it. A commit that touches `.env*` or lint/TypeScript config, loosens the `build`/`lint`/`typecheck` scripts, or adds `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error`/`eslint-disable`/`biome-ignore`/`oxlint-disable`/`ignoreBuildErrors`/`ignoreDuringBuilds` (or a similar suppression), fails the build step and gets one repair before it's undone.
+- **Where the agent has hooks,** tool calls are also blocked before they run: `.env*` edits and writes, deploys (wrangler, OpenNext, Vercel, Netlify, Firebase, Fly, gcloud, deploy scripts) and force pushes always; lint/TS config edits, loosened build/lint/typecheck scripts and suppressions during a fix run. Claude Code, Codex and Copilot run [`hooks/guard.mjs`](hooks/guard.mjs); omp and pi load [`extensions/siteproof.ts`](extensions/siteproof.ts). Both use the rules in [`skills/siteproof/scripts/lib/rules.mjs`](skills/siteproof/scripts/lib/rules.mjs), the same ones the build step applies.
 
 ## Development
 
 ```bash
 npm run setup            # link the skill's dependencies (Lighthouse, Playwright + Chromium) from the shared cache
-npm test                 # pure decision logic, Plan, issues, PR body, routes, rules and hooks, setup
+npm test                 # pure decision logic, Plan, issues, PR body, routes, rules and hooks, setup (no setup needed; CI runs it)
 npm run fixture          # install + build the fixture Next.js site (test/fixture-site)
 npm run test:int         # checks, measure and screenshots against the fixture on the local Workers runtime
 npm run test:e2e         # the whole fix flow on a git copy of the fixture, fixer simulated (~30 min)

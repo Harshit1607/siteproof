@@ -10,7 +10,7 @@ import { decide as decideCall, parsePatch } from '../skills/siteproof/scripts/li
 const SHELL = /^(Bash|bash|shell|run_command|run_in_terminal|powershell|PowerShell)$/;
 const EDIT = /^(Edit|Write|MultiEdit|NotebookEdit|edit|write|create|str_replace|str_replace_editor)$/;
 
-/** Claude / Codex / Copilot tool call → { command } | { paths, added, removed } | null (not ours to judge). */
+/** Claude / Codex / Copilot tool call → { command } | { paths, added, removed, wholeFile } | null (not ours to judge). */
 export function normalize(tool, input = {}) {
   // Codex edits files with apply_patch; the patch text arrives in `command` (or `input`).
   if (tool === 'apply_patch') {
@@ -24,12 +24,13 @@ export function normalize(tool, input = {}) {
     paths: [input.file_path, input.path, input.notebook_path, ...edits.map(e => e.file_path ?? e.path)].filter(Boolean),
     added: [input.content, input.new_string, input.new_str, input.file_text, ...edits.map(e => e.new_string)].filter(Boolean).join('\n'),
     removed: [input.old_string, input.old_str, ...edits.map(e => e.old_string)].filter(Boolean).join('\n'),
+    wholeFile: typeof (input.content ?? input.file_text) === 'string',
   };
 }
 
-export function decide({ tool_name: tool, tool_input: input = {} }, fixing) {
+export function decide({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }, fixing) {
   const call = normalize(tool, input);
-  return call ? decideCall(call, fixing) : null;
+  return call ? decideCall({ ...call, cwd }, fixing) : null;
 }
 
 export function isFixing(cwd) {
